@@ -10,7 +10,7 @@ uses {$IFDEF UNIX} {$IFDEF UseCThreads}
   libDAI,
   libTools,
   libImage,
-  libGraphFrame,
+  libGraphFrame, libBASIC,
   FPImage,
   uFilters;
 

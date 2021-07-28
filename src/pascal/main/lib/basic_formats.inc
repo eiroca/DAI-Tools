@@ -27,7 +27,7 @@ begin
     FMT_STRING := '%s';
     FMT_QSTRING := '"%s"';
     //
-    FPT_DAILIKE:= True;
+    FPT_DAILIKE := True;
   end;
 end;
 

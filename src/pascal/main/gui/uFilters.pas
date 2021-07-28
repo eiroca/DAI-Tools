@@ -149,6 +149,7 @@ initialization
     newFilter('dai', 'DAI', @DAI_loadDAI),//
     newFilter('wav', 'WAV', @DAI_loadWAV),//
     newFilter('hrfb', 'HRFB', @DAI_loadHRFB),//
+    newFilter('bas', 'BAS', @DAI_loadBAS),//
     newFilter('png', 'PNG', @DAI_loadPNGOpt),//
     newFilter('png', 'PNG (big)', @DAI_loadPNG)//
     ];
