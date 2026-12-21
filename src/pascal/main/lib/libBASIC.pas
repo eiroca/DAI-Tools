@@ -1727,7 +1727,7 @@ begin
     end;
     'A'..'Z': begin
       t := findBasicFunction(line, pos);
-      if (t > 0) then begin
+      if (t >= 0) then begin
         Result := encodeFunction(ctx, line, pos, outLen, typ, t);
       end
       else begin
@@ -1749,7 +1749,7 @@ begin
   Result := R_OK;
   skipSpace(line, pos);
   t := findBasicOper(line, pos, True);
-  if (t > 0) then begin
+  if (t >= 0) then begin
     op := @OPERS[t];
     if (op^.Code < $1C) or (op^.Code > $1E) then begin
       Result := R_SYNTAXERROR;
@@ -1776,18 +1776,20 @@ begin
     // Encode 1st operand
     encodeTerm2(ctx, line, pos, outLen, prio, typ);
     t := findBasicOper(line, pos, False);
-    if (t > 0) then begin
+    if (t >= 0) then begin
+      inc(pos, length(OPERS[t].Name));
       p := OPERS[t].Pri;
       if p <= prio then begin
         exit;
       end;
+      encodeTerm2(ctx, line, pos, outLen, p, typ);
     end;
   end;
 end;
 
 function encodeExpr(var ctx: RBasicContext; const line: string; var pos, outLen: integer; var typ: integer): integer;
 begin
-  Result := encodeTerm(ctx, line, pos, outLen, 999, typ);
+  Result := encodeTerm(ctx, line, pos, outLen, 0, typ);
 end;
 
 function encoderInt(var ctx: RBasicContext; const line: string; var pos, outLen: integer): integer;
@@ -2249,7 +2251,7 @@ begin
   if t = 0 then begin
     Inc(pos, 4);
     if vt = 0 then begin
-      Result := encodeINTExpr(ctx, line, pos, outLen);
+      Result := encodeFPTExpr(ctx, line, pos, outLen);
     end
     else begin
       Result := encodeINTExpr(ctx, line, pos, outLen);
