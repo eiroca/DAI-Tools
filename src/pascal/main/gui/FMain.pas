@@ -28,26 +28,32 @@ type
 
   TfmMain = class(TForm)
     aConvert: TAction;
+    aPreview: TAction;
     aRefresh: TAction;
     aQuit: TAction;
     alMain: TActionList;
     bConvert: TBitBtn;
+    bPreview: TBitBtn;
     cbInput: TComboBox;
     cbOutput: TComboBox;
+    cbDither: TComboBox;
     iInputFile: TFileNameEdit;
     iOutputFile: TFileNameEdit;
-    Label1: TLabel;
-    Label2: TLabel;
+    lbInput: TLabel;
+    lbOutput: TLabel;
     lvArchive: TShellListView;
     lvImport: TShellListView;
     MainMenu1: TMainMenu;
     MenuItem1: TMenuItem;
     MenuItem2: TMenuItem;
+    miPreview: TMenuItem;
+    miPreviewConverted: TMenuItem;
     mnConvert: TMenuItem;
     mnFile: TMenuItem;
     miQuit: TMenuItem;
     PageControl1: TPageControl;
-    Panel1: TPanel;
+    pnBottom: TPanel;
+    pmPreview: TPopupMenu;
     sbStatus: TStatusBar;
     Splitter1: TSplitter;
     Splitter2: TSplitter;
@@ -56,12 +62,15 @@ type
     tvDAI: TShellTreeView;
     tvWorking: TShellTreeView;
     procedure aConvertExecute(Sender: TObject);
+    procedure aPreviewExecute(Sender: TObject);
     procedure aQuitExecute(Sender: TObject);
     procedure aRefreshExecute(Sender: TObject);
     procedure FormActivate(Sender: TObject);
     procedure FormCreate(Sender: TObject);
+    procedure ShellListMouseDown(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
     procedure ShellListSelectItem(Sender: TObject; Item: TListItem; Selected: boolean);
   private
+    function getDither(): boolean;
     function getInputPath(): string;
     function getOutputPath(const inPath: string; const outExt: string): string;
     procedure InitEnvironment();
@@ -79,11 +88,17 @@ var
 implementation
 
 uses
-  uFilters, libTools, libDAI, libGraph;
+  uFilters, libTools, libDAI, libGraph, libGraphFast, libGraphFull, libImage,
+  FPImage, uPreview;
 
   {$R *.lfm}
 
   { TfmMain }
+
+function TfmMain.getDither(): boolean;
+begin
+  Result := (cbDither.ItemIndex = 1);
+end;
 
 function TfmMain.getInputPath(): string;
 begin
@@ -95,6 +110,92 @@ begin
   Result := iOutputFile.FileName;
   if (Result = '') then begin
     Result := ChangeFileExt(inPath, '.' + outExt);
+  end;
+end;
+
+procedure TfmMain.aPreviewExecute(Sender: TObject);
+var
+  fName, inPath, outType: string;
+  image, previewImage: TFPCustomImage;
+  outFilter: PFilter;
+  seg: RSegment;
+  previewForm: TPreviewForm;
+begin
+  inPath := getInputPath();
+  if (inPath = '') then begin
+    SetStatus('Missing input file');
+    exit;
+  end;
+  if (not SameText(ExtractFileExt(inPath), '.png')) then begin
+    SetStatus('Preview is only available for PNG files');
+    exit;
+  end;
+  if (not FileExists(inPath)) then begin
+    SetStatus('Input file not found');
+    exit;
+  end;
+  if (cbOutput.ItemIndex >= 0) then begin
+    outFilter := FindSaveFilter(cbOutput.ItemIndex);
+  end
+  else begin
+    outFilter := FindSaveFilter(cbOutput.Text);
+  end;
+  if (outFilter = nil) or (outFilter^.proc = nil) then begin
+    SetStatus(Format('Conversion to %s is not supported yet!', [cbOutput.Text]));
+    exit;
+  end;
+
+  image := nil;
+  previewImage := nil;
+  previewForm := nil;
+  fName := ExtractFileName(inPath);
+  outType := outFilter^.displayName;
+  try
+    try
+      image := prepareImage(inPath, 0, getDither());
+      if (image = nil) then begin
+        SetStatus('Unable to load image');
+        exit;
+      end;
+      Segment_init(seg, 0);
+      seg.Name := ChangeFileExt(fName, '');
+      if (not DAI_loadPNG(image, False, seg)) then begin
+        SetStatus(DAI_lastError());
+        exit;
+      end;
+      if (outFilter^.proc = @DAI_saveFullPNG) then begin
+        previewImage := TFPMemoryImage.Create(DAI_IMAGE_WIDTH, DAI_IMAGE_LINES);
+        if (not DAI_decodeFullFrameBuffer(seg, seg.size - 1, previewImage)) then begin
+          SetStatus('Unable to decode full frame buffer');
+          exit;
+        end;
+      end
+      else begin
+        previewImage := TFPMemoryImage.Create(DAI_SCREEN_WIDTH, DAI_SCREEN_LINES);
+        if (not DAI_decodeFrameBuffer(seg, seg.size - 1, previewImage)) then begin
+          SetStatus('Unable to decode frame buffer');
+          exit;
+        end;
+      end;
+      previewForm := TPreviewForm.CreatePreview(Self);
+      previewForm.ShowImage(previewImage, Format('Preview converted - %s (%s)', [fName, outType]));
+      previewForm.ShowModal;
+      SetStatus(Format('Preview of %s in %s done!', [fName, outType]));
+    except
+      on E: Exception do begin
+        SetStatus(Format('Preview error: %s', [E.Message]));
+      end;
+    end;
+  finally
+    if (previewForm <> nil) then begin
+      FreeAndNil(previewForm);
+    end;
+    if (previewImage <> nil) then begin
+      FreeAndNil(previewImage);
+    end;
+    if (image <> nil) then begin
+      FreeAndNil(image);
+    end;
   end;
 end;
 
@@ -117,6 +218,8 @@ var
   s: RSegment;
   Result: boolean;
   inFilter, outFilter: PFilter;
+  image: TFPCustomImage;
+  optimize: boolean;
 begin
   inPath := iInputFile.FileName;
   if (inPath = '') then begin
@@ -145,7 +248,33 @@ begin
   if (outPath = inPath) then begin
     outPath := outPath + '.' + tOut;
   end;
-  Result := loadFunc(inPath, s);
+  image := nil;
+  Result := False;
+  try
+    try
+      if SameText(inFilter^.ext, 'png') then begin
+        optimize := (inFilter^.displayName = 'PNG');
+        image := prepareImage(inPath, 0, getDither());
+        if (image = nil) then begin
+          SetStatus('Unable to load image');
+          exit;
+        end;
+        Result := DAI_loadPNG(image, optimize, s);
+      end
+      else begin
+        Result := loadFunc(inPath, s);
+      end;
+    except
+      on E: Exception do begin
+        SetStatus(Format('Conversion error: %s', [E.Message]));
+        exit;
+      end;
+    end;
+  finally
+    if (image <> nil) then begin
+      FreeAndNil(image);
+    end;
+  end;
   if not Result then begin
     SetStatus(DAI_lastError());
     exit;
@@ -207,6 +336,21 @@ begin
   s := tvDAI.Root;
   tvDAI.Root := '';
   tvDAI.Root := s;
+end;
+
+procedure TfmMain.ShellListMouseDown(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
+var
+  lv: TShellListView;
+  item: TListItem;
+begin
+  if (Button = mbRight) then begin
+    lv := Sender as TShellListView;
+    item := lv.GetItemAt(X, Y);
+    if (item <> nil) then begin
+      item.Selected := True;
+      SetCurFile(lv.GetPathFromItem(item));
+    end;
+  end;
 end;
 
 procedure TfmMain.ShellListSelectItem(Sender: TObject; Item: TListItem; Selected: boolean);

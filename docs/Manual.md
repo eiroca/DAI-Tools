@@ -14,6 +14,10 @@ Tools to handle DAI computer files
 
 The status of the conversion will be displayed in the bottom of the window.
 
+To preview a PNG image conversion, select a PNG file and use the **Preview** button, **File > Preview**, or right-click the selected file and choose **Preview converted**. The preview uses the currently selected output type and dither setting and shows the image as it will be converted (equivalent to `DTcli -g`).
+
+Use the **Dither** combo box to enable or disable dithering for PNG image conversions and previews.
+
 ## How to convert images
 1. Open source image with your favorite Image Editor (Paint .NET in example)
 
