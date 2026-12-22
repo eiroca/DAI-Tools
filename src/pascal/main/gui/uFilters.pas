@@ -31,7 +31,10 @@ type
   end;
 
 var
-  FONT_PATHNAME: array of string = ('DAI/ROMS/nch.bin', 'DAI/nch.bin', 'nch.bin');
+  FONT_PATHNAME: array of string = (
+    'DAI' + PathDelim + 'ROMS' + PathDelim + 'nch.bin',
+    'DAI' + PathDelim + 'nch.bin',
+    'nch.bin');
 
 
 function FindLoadFilter(const idx: integer): PFilter;

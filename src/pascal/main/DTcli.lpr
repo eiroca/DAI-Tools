@@ -70,7 +70,6 @@ type
     function cmdConvertGraphic(const paths: TStrings; const param: string): boolean;
     function cmdConvertFrame(const paths: TStrings; const param: string): boolean;
   private
-    function getMetadataPath(const outPath: string): string;
     function getOutPath(const outPath: string; const defPath, defName, defExt: string; force: boolean): string;
   public
     constructor Create(TheOwner: TComponent); override;
@@ -195,15 +194,6 @@ const
     end;
   end;
 
-  function TDAIToolCLI.getMetadataPath(const outPath: string): string;
-  begin
-    Result := ExtractFileDir(outPath);
-    if (Result <> '') then begin
-      Result := IncludeTrailingPathDelimiter(Result);
-    end;
-    Result := Result + 'metadata.json';
-  end;
-
   function TDAIToolCLI.getOutPath(const outPath: string; const defPath, defName, defExt: string; force: boolean): string;
   var
     base: string;
@@ -215,7 +205,7 @@ const
       fileName := defName;
       fileExt := '.' + defExt;
     end
-    else if (outPath[Length(outPath)] = PathDelim) or (outPath[Length(outPath)] = '/') or (outPath[Length(outPath)] = '\') then begin
+    else if (outPath[Length(outPath)] = PathDelim) then begin
       filePath := ExtractFileDir(outPath);
       if (filePath = '') then begin
         filePath := outPath;
@@ -335,7 +325,7 @@ const
         Writeln(DAI_lastError());
         Exit;
       end;
-      Segment_writeMetadata(s, getMetadataPath(outName));
+      Segment_writeMetadata(s, Segment_metadataPath(outName));
     end;
     Result := paths.Count > 0;
   end;
@@ -384,7 +374,7 @@ const
             Writeln(DAI_lastError());
             Exit;
           end;
-          Segment_writeMetadata(s, getMetadataPath(outName));
+          Segment_writeMetadata(s, Segment_metadataPath(outName));
         except
           on E: Exception do begin
             Writeln(E.Message);
@@ -459,7 +449,7 @@ const
           Writeln(DAI_lastError());
           Exit;
         end;
-        Segment_writeMetadata(dst^, getMetadataPath(outName));
+        Segment_writeMetadata(dst^, Segment_metadataPath(outName));
         idx := 1 - idx;
       finally
         if (image <> nil) then begin

@@ -55,6 +55,7 @@ procedure Segment_copyRange(const src: RSegment; out dst: RSegment; const addr, 
 procedure Segment_xor(const srcA, srcB: RSegment; out dst: RSegment);
 procedure Segment_diff(const srcA, srcB: RSegment; out sPos, ePos: integer);
 procedure Segment_slice(var seg: RSegment; const minAddr, maxAddr: integer);
+function Segment_metadataPath(const outPath: string): string;
 procedure Segment_writeMetadata(var seg: RSegment; const path: string);
 procedure Segment_split(var seg: RSegment; var oddseg, evenseg: RSegment);
 function Segment_text(var seg: RSegment; Lines: TStringList; const headerFmt, prefixFmt, byteFmt, separator: string): boolean;
@@ -267,6 +268,19 @@ begin
   seg.addr := minAddr;
   seg.size := len;
   seg.Data := Copy(seg.Data, srcPos, len);
+end;
+
+function Segment_metadataPath(const outPath: string): string;
+var
+  dir: string;
+begin
+  dir := ExtractFileDir(outPath);
+  if (dir <> '') then begin
+    Result := IncludeTrailingPathDelimiter(dir) + 'metadata.json';
+  end
+  else begin
+    Result := 'metadata.json';
+  end;
 end;
 
 procedure Segment_writeMetadata(var seg: RSegment; const path: string);

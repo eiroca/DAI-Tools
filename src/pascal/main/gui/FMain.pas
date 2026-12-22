@@ -284,7 +284,7 @@ begin
     SetStatus(DAI_lastError());
     exit;
   end;
-  Segment_writeMetadata(s, IncludeTrailingPathDelimiter(ExtractFileDir(outPath)) + 'metadata.json');
+  Segment_writeMetadata(s, Segment_metadataPath(outPath));
   SetStatus(Format('Conversion of %s in %s done!', [fName, ExtractFilename(outPath)]));
   Refresh();
 end;
@@ -372,7 +372,7 @@ begin
   tvDAI.Root := basePath + 'DAI' + PathDelim + 'archive';
   fontOk := False;
   for p in FONT_PATHNAME do begin
-    fontPath := basePath + StringReplace(p, '/', PathDelim, [rfReplaceAll]);
+    fontPath := basePath + p;
     if (FileExists(fontPath) and DAI_initFont(fontPath)) then begin
       SetStatus('Font loaded ' + p);
       fontOk := True;

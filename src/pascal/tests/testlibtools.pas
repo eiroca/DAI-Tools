@@ -29,6 +29,7 @@ type
     procedure TestSegmentXorAndDiff;
     procedure TestSegmentSplit;
     procedure TestSegmentText;
+    procedure TestSegmentMetadataPath;
     procedure TestDumpDetectAndDecode;
   end;
 
@@ -173,6 +174,14 @@ begin
   finally
     L.Free;
   end;
+end;
+
+procedure TLibToolsTest.TestSegmentMetadataPath;
+begin
+  AssertEquals('metadata.json', Segment_metadataPath('file.bin'));
+  AssertEquals('dir' + PathDelim + 'metadata.json', Segment_metadataPath('dir' + PathDelim + 'file.bin'));
+  AssertEquals('.' + PathDelim + 'metadata.json', Segment_metadataPath('.' + PathDelim + 'file.bin'));
+  AssertEquals(PathDelim + 'metadata.json', Segment_metadataPath(PathDelim + 'file.bin'));
 end;
 
 procedure TLibToolsTest.TestDumpDetectAndDecode;
