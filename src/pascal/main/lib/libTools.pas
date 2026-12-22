@@ -1,4 +1,4 @@
-(* Copyright (C) 2020-2021 Enrico Croce - AGPL >= 3.0
+(* Copyright (C) 2020-2026 Enrico Croce - AGPL >= 3.0
 *
 * This program is free software: you can redistribute it and/or modify it under the terms of the
 * GNU Affero General Public License as published by the Free Software Foundation, either version 3
@@ -31,8 +31,8 @@ type
   EDumpType = (
     dUnknown,
     dDAI, // Example line: 'BFF0 00 00 B8 36 00 00 AF 36 00 00 9F 36 00 00 80 36'
-    dApple2, // Example line: 'BFF0 00: 00 B8 36 00 00 AF 36 00 00 9F 36 00 00 80 36'
-    dMAME// Example line: 'BFF0 00:  00 B8 36 00 00 AF 36 00 00 9F 36 00 00 80 36 ................'
+    dApple2, // Example line: 'BFF0: 00 00 B8 36 00 00 AF 36 00 00 9F 36 00 00 80 36'
+    dMAME// Example line: 'BFF0: 00 00 B8 36 00 00 AF 36 00 00 9F 36 00 00 80 36 ................'
     );
 
   PSegment = ^RSegment;
@@ -44,6 +44,7 @@ type
     entrypoint: uint16;
     segType: uint16;
     Data: array of byte;
+    auxData: array of byte;
     info: string;
   end;
 
@@ -74,12 +75,12 @@ const
   DUMP_MLEN: array [EDumpType] of integer = (0, $FFFF, $FFFF, 16);
 
 const
-  N_LOADADDR: UnicodeString = '/LoadAddress';
-  N_ENDADDR: UnicodeString = '/LastAddress';
-  N_ENTRYPOINT: UnicodeString = '/EntryPoint';
-  N_TYPE: UnicodeString = '/Type';
-  N_LENGTH: UnicodeString = '/Length';
-  N_INFO: UnicodeString = '/Info';
+  N_LOADADDR: unicodestring = '/LoadAddress';
+  N_ENDADDR: unicodestring = '/LastAddress';
+  N_ENTRYPOINT: unicodestring = '/EntryPoint';
+  N_TYPE: unicodestring = '/Type';
+  N_LENGTH: unicodestring = '/Length';
+  N_INFO: unicodestring = '/Info';
 
 procedure Segment_init(out seg: RSegment; const aSize: integer = (MAX_ADDR + 1));
 begin
@@ -89,13 +90,14 @@ begin
     entrypoint := 0;
     segType := 0;
     info := '';
+    SetLength(auxData, 0);
     SetLength(Data, size);
   end;
 end;
 
 procedure Segment_resize(var seg: RSegment; const aSize: integer);
 begin
-  if (seg.size <> aSize) then begin
+  if (seg.size <> aSize) or (Length(seg.Data) <> aSize) then begin
     with seg do begin
       size := aSize;
       SetLength(Data, size);
@@ -108,6 +110,7 @@ var
   adr, pos: integer;
 begin
   dstseg.addr := srcseg.addr;
+  SetLength(dstseg.auxData, 0);
   Segment_resize(dstseg, len);
   pos := 0;
   adr := offset;
@@ -120,23 +123,38 @@ end;
 
 procedure Segment_split(var seg: RSegment; var oddseg, evenseg: RSegment);
 var
-  offset, adr, len: integer;
+  oddOff, evenOff: integer;
+  oddLen, evenLen: integer;
 begin
-  adr := seg.addr;
-  len := seg.size + 1;
-  if odd(adr) then begin
-    offset := 0;
+  if (seg.size = 0) then begin
+    Segment_resize(oddseg, 0);
+    oddseg.addr := seg.addr;
+    Segment_resize(evenseg, 0);
+    evenseg.addr := seg.addr;
+    exit;
+  end;
+  // Index of the first odd/even absolute address in Data
+  if odd(seg.addr) then begin
+    oddOff := 0;
   end
   else begin
-    offset := 1;
+    oddOff := 1;
   end;
-  adr := adr + offset;
-  len := (len - offset) div 2;
-  _copyseg(seg, oddseg, offset, 2, len);
-  offset := 1 - offset;
-  adr := adr + offset;
-  len := (len - offset) div 2;
-  _copyseg(seg, evenseg, offset, 2, len);
+  evenOff := 1 - oddOff;
+  if (seg.size > oddOff) then begin
+    oddLen := (seg.size - oddOff + 1) div 2;
+  end
+  else begin
+    oddLen := 0;
+  end;
+  if (seg.size > evenOff) then begin
+    evenLen := (seg.size - evenOff + 1) div 2;
+  end
+  else begin
+    evenLen := 0;
+  end;
+  _copyseg(seg, oddseg, oddOff, 2, oddLen);
+  _copyseg(seg, evenseg, evenOff, 2, evenLen);
 end;
 
 function Segment_text(var seg: RSegment; Lines: TStringList; const headerFmt, prefixFmt, byteFmt, separator: string): boolean;
@@ -146,11 +164,14 @@ var
   s: string;
 begin
   Result := True;
-  endAddr := seg.addr + seg.size - 1;
+  if (seg.size = 0) then begin
+    exit;
+  end;
+  endAddr := integer(seg.addr) + integer(seg.size) - 1;
   sAdr := seg.addr;
   cPos := 0;
   Lines.Add(Format(headerFmt, [seg.addr, endAddr]));
-  while (sAdr < endAddr) do begin
+  while (sAdr <= endAddr) do begin
     s := Format(prefixFmt, [sAdr]);
     len := $10 - (sAdr and $000F);
     Inc(sAdr, len);
@@ -176,7 +197,14 @@ end;
 procedure Segment_copyRange(const src: RSegment; out dst: RSegment; const addr, len: integer);
 begin
   dst := src;
-  Segment_slice(dst, addr, addr + len);
+  if (len <= 0) then begin
+    dst.addr := addr;
+    dst.size := 0;
+    SetLength(dst.Data, 0);
+  end
+  else begin
+    Segment_slice(dst, addr, addr + len - 1);
+  end;
 end;
 
 procedure Segment_xor(const srcA, srcB: RSegment; out dst: RSegment);
@@ -213,16 +241,38 @@ begin
 end;
 
 procedure Segment_slice(var seg: RSegment; const minAddr, maxAddr: integer);
+var
+  oldAddr, srcPos, len: integer;
 begin
+  oldAddr := seg.addr;
+  if (maxAddr < minAddr) then begin
+    len := 0;
+  end
+  else begin
+    len := maxAddr - minAddr + 1;
+  end;
+  srcPos := minAddr - oldAddr;
+  if (srcPos < 0) then begin
+    srcPos := 0;
+  end;
+  if (srcPos > Length(seg.Data)) then begin
+    srcPos := Length(seg.Data);
+  end;
+  if (len > (Length(seg.Data) - srcPos)) then begin
+    len := Length(seg.Data) - srcPos;
+  end;
+  if (len < 0) then begin
+    len := 0;
+  end;
   seg.addr := minAddr;
-  seg.size := maxAddr - minAddr + 1;
-  seg.Data := Copy(seg.Data, seg.addr, seg.size);
+  seg.size := len;
+  seg.Data := Copy(seg.Data, srcPos, len);
 end;
 
 procedure Segment_writeMetadata(var seg: RSegment; const path: string);
 var
   conf: TJsonConfig;
-  aName: UnicodeString;
+  aName: unicodestring;
   sa, ea: integer;
 begin
   conf := TJSONConfig.Create(nil);
@@ -246,7 +296,7 @@ begin
   end;
 end;
 
-function _readBound(conf: TJsonConfig; Name: UnicodeString; def: integer; min: integer; max: integer): integer;
+function _readBound(conf: TJsonConfig; Name: unicodestring; def: integer; min: integer; max: integer): integer;
 begin
   Result := conf.GetValue(Name, def);
   if (Result < min) then begin
@@ -260,7 +310,7 @@ end;
 procedure Segment_loadMetadata(var seg: RSegment; const path: string);
 var
   conf: TJsonConfig;
-  aName: UnicodeString;
+  aName: unicodestring;
 begin
   conf := TJSONConfig.Create(nil);
   try
@@ -368,15 +418,18 @@ end;
 
 function _dump_decode(const Lines: TStringList; var seg: RSegment; dt: EDumpType): boolean;
 var
-  s: string;
+  s, bStr: string;
   b, pos, len: integer;
   numByte, addr: integer;
   minAddr, maxAddr: integer;
   maxLen: integer;
   sign: integer;
+  gotData: boolean;
 begin
+  Result := False;
   minAddr := MaxInt;
   maxAddr := -1;
+  gotData := False;
   try
     maxLen := DUMP_MLEN[dt];
     for s in Lines do begin
@@ -384,43 +437,55 @@ begin
       if not _sign_is(sign, dt) then begin
         continue;
       end;
-      len := Length(s);
-      numByte := 0;
-      addr := Hex2Dec(Copy(s, 1, 4));
-      if (addr < minAddr) then begin
-        minAddr := addr;
+      if not TryStrToInt('$' + Copy(s, 1, 4), addr) then begin
+        continue;
       end;
+      if (addr < 0) or (addr > MAX_ADDR) or (addr >= Length(seg.Data)) then begin
+        continue;
+      end;
+      len := Length(s);
       if (dt = dMAME) then begin
         maxLen := 16 - (addr and $F); // Avoid to read ASCII if present
       end;
       pos := 4 + DUMP_ODAT[dt];
-      while True do begin
-        b := Hex2Dec(copy(s, pos, 2));
-        Inc(numByte);
-        seg.Data[addr] := b;
-        Inc(pos, 3);
-        if (addr = MAX_ADDR) then begin
-          break;
-        end;
-        if (numByte > maxLen) then begin
-          break;
-        end;
+      numByte := 0;
+      while (numByte < maxLen) do begin
         if (len - pos + 1) < 2 then begin
           break;
         end;
+        bStr := Copy(s, pos, 2);
+        if not TryStrToInt('$' + bStr, b) then begin
+          break;
+        end;
+        if (addr > MAX_ADDR) or (addr >= Length(seg.Data)) then begin
+          break;
+        end;
+        seg.Data[addr] := byte(b);
+        gotData := True;
+        if (addr < minAddr) then begin
+          minAddr := addr;
+        end;
+        if (addr > maxAddr) then begin
+          maxAddr := addr;
+        end;
+        Inc(numByte);
+        if (addr = MAX_ADDR) then begin
+          break;
+        end;
         Inc(addr);
-      end;
-      if (addr > maxAddr) then begin
-        maxAddr := addr;
+        Inc(pos, 3);
       end;
     end;
-    Segment_slice(seg, minAddr, maxAddr);
-    Result := False;
+    if gotData then begin
+      Segment_slice(seg, minAddr, maxAddr);
+      Result := True;
+    end;
   except
-    on E: EConvertError do begin
-      SetLength(seg.Data, 0);
-      seg.size := 0;
-    end;
+    SetLength(seg.Data, 0);
+    seg.size := 0;
+    minAddr := 0;
+    maxAddr := -1;
+    Result := False;
   end;
 end;
 

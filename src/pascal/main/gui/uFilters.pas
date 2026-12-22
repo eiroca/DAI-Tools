@@ -1,4 +1,4 @@
-(* Copyright (C) 2020-2021 Enrico Croce - AGPL >= 3.0
+(* Copyright (C) 2020-2026 Enrico Croce - AGPL >= 3.0
 *
 * This program is free software: you can redistribute it and/or modify it under the terms of the
 * GNU Affero General Public License as published by the Free Software Foundation, either version 3
@@ -31,7 +31,7 @@ type
   end;
 
 var
-  FONT_PATHNAME: array of string = ('DAI\ROMS\nch.bin', 'DAI\nch.bin', 'nch.bin');
+  FONT_PATHNAME: array of string = ('DAI/ROMS/nch.bin', 'DAI/nch.bin', 'nch.bin');
 
 
 function FindLoadFilter(const idx: integer): PFilter;
@@ -142,28 +142,11 @@ begin
 end;
 
 initialization
-  LOAD_FILTERS := [//
-    newFilter('bin', 'BIN', @DAI_loadBin),//
-    newFilter('sbin', 'SBIN', @DAI_loadSBin),//
-    newFilter('dump', 'dump', @DAI_loadDump),//
-    newFilter('dai', 'DAI', @DAI_loadDAI),//
-    newFilter('wav', 'WAV', @DAI_loadWAV),//
-    newFilter('hrfb', 'HRFB', @DAI_loadHRFB),//
-    newFilter('bas', 'BAS', @DAI_loadBAS),//
-    newFilter('png', 'PNG', @DAI_loadPNGOpt),//
-    newFilter('png', 'PNG (big)', @DAI_loadPNG)//
-    ];
-  SAVE_FILTERS := [//
-    newFilter('bin', 'BIN', @DAI_saveBin),//
-    newFilter('sbin', 'SBIN', @DAI_saveSBin),//
-    newFilter('dump', 'dump', @DAI_saveDump),//
-    newFilter('asm', 'asm', @DAI_saveASM),//
-    newFilter('png', 'PNG (full)', @DAI_saveFullPNG),//
-    newFilter('png', 'PNG (fast)', @DAI_savePNG),//
-    newFilter('hrfb', 'HRFB', @DAI_saveHRFB),//
-    newFilter('dai', 'DAI (bin)', @DAI_saveDAIbin),//
-    newFilter('dai', 'DAI (basic)', @DAI_saveDAIbas),//
-    newFilter('bas', 'BAS', @DAI_saveBAS),//
-    newFilter('wav', 'WAV', @DAI_saveWAV)//
-    ];
+  LOAD_FILTERS := [newFilter('bin', 'BIN', @DAI_loadBin), newFilter('sbin', 'SBIN', @DAI_loadSBin), newFilter('dump', 'dump', @DAI_loadDump),
+    newFilter('dai', 'DAI', @DAI_loadDAI), newFilter('wav', 'WAV', @DAI_loadWAV), newFilter('hrfb', 'HRFB', @DAI_loadHRFB), newFilter('bas', 'BAS', @DAI_loadBAS),
+    newFilter('png', 'PNG', @DAI_loadPNGOpt), newFilter('png', 'PNG (big)', @DAI_loadPNG)];
+  SAVE_FILTERS := [newFilter('bin', 'BIN', @DAI_saveBin), newFilter('sbin', 'SBIN', @DAI_saveSBin), newFilter('dump', 'dump', @DAI_saveDump),
+    newFilter('asm', 'asm', @DAI_saveASM), newFilter('png', 'PNG (full)', @DAI_saveFullPNG), newFilter('png', 'PNG (fast)', @DAI_savePNG),
+    newFilter('hrfb', 'HRFB', @DAI_saveHRFB), newFilter('dai', 'DAI (bin)', @DAI_saveDAIbin), newFilter('dai', 'DAI (basic)', @DAI_saveDAIbas),
+    newFilter('bas', 'BAS', @DAI_saveBAS), newFilter('wav', 'WAV', @DAI_saveWAV)];
 end.

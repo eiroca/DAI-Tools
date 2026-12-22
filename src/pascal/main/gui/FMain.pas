@@ -1,4 +1,4 @@
-(* Copyright (C) 2020-2021 Enrico Croce - AGPL >= 3.0
+(* Copyright (C) 2020-2026 Enrico Croce - AGPL >= 3.0
 *
 * This program is free software: you can redistribute it and/or modify it under the terms of the
 * GNU Affero General Public License as published by the Free Software Foundation, either version 3
@@ -81,9 +81,9 @@ implementation
 uses
   uFilters, libTools, libDAI, libGraph;
 
-{$R *.lfm}
+  {$R *.lfm}
 
-{ TfmMain }
+  { TfmMain }
 
 function TfmMain.getInputPath(): string;
 begin
@@ -124,21 +124,21 @@ begin
     exit;
   end;
   fName := ExtractFileName(iInputFile.Text);
-  tIn := cbInput.Caption;
-  tOut := cbOutput.Caption;
-  if (tIn = tOut) then begin
-    SetStatus(Format('Invalid Conversion', [fName, tIn, tOut]));
-    exit;
-  end;
+  tIn := cbInput.Text;
+  tOut := cbOutput.Text;
   inFilter := FindLoadFilter(cbInput.ItemIndex);
   outFilter := FindSaveFilter(cbOutput.ItemIndex);
-  loadFunc := inFilter^.proc;
-  saveFunc := outFilter^.proc;
-  tOut := outFilter^.ext;
-  if (loadFunc = nil) or (saveFunc = nil) then begin
+  if (inFilter = nil) or (outFilter = nil) or (inFilter^.proc = nil) or (outFilter^.proc = nil) then begin
     SetStatus(Format('Conversion from %s to %s is not supported yet!', [tIn, tOut]));
     exit;
   end;
+  loadFunc := inFilter^.proc;
+  saveFunc := outFilter^.proc;
+  if (tIn = tOut) then begin
+    SetStatus(Format('Invalid conversion of %s from %s to %s', [fName, tIn, tOut]));
+    exit;
+  end;
+  tOut := outFilter^.ext;
   outPath := getOutputPath(inPath, tOut);
   s.Name := ChangeFileExt(ExtractFileName(outPath), '');
   s.size := 0;
@@ -155,7 +155,7 @@ begin
     SetStatus(DAI_lastError());
     exit;
   end;
-  Segment_writeMetadata(s, ExtractFileDir(outPath) + '\metadata.json');
+  Segment_writeMetadata(s, IncludeTrailingPathDelimiter(ExtractFileDir(outPath)) + 'metadata.json');
   SetStatus(Format('Conversion of %s in %s done!', [fName, ExtractFilename(outPath)]));
   Refresh();
 end;
@@ -219,16 +219,17 @@ end;
 procedure TfmMain.InitEnvironment();
 var
   basePath: string;
-  p: string;
+  p, fontPath: string;
   fontOk: boolean;
 begin
-  basePath := ExtractFilePath(Application.ExeName);
+  basePath := IncludeTrailingPathDelimiter(ExtractFilePath(Application.ExeName));
   tvWorking.Root := '';
-  tvWorking.Path := basePath + 'DAI\working';
-  tvDAI.Root := basePath + 'DAI\archive';
+  tvWorking.Path := basePath + 'DAI' + PathDelim + 'working';
+  tvDAI.Root := basePath + 'DAI' + PathDelim + 'archive';
   fontOk := False;
   for p in FONT_PATHNAME do begin
-    if (FileExists(basePath + p) and DAI_initFont(basePath + p)) then begin
+    fontPath := basePath + StringReplace(p, '/', PathDelim, [rfReplaceAll]);
+    if (FileExists(fontPath) and DAI_initFont(fontPath)) then begin
       SetStatus('Font loaded ' + p);
       fontOk := True;
       break;

@@ -40,6 +40,7 @@ function prepareImage(const inPath: string; quCol: integer; dither: boolean): TF
 var
   image1: TFPCustomImage;
   image2: TFPCustomImage;
+  image3: TFPCustomImage;
   reader: TFPCustomImageReader;
   canvas: TFPCustomCanvas;
   dither1: TFPFloydSteinbergDitherer;
@@ -47,22 +48,22 @@ var
   quantizer: TFPOctreeQuantizer;
   palette: TFPPalette;
   srcI, dstI: TFPCustomImage;
-  change: boolean;
 begin
   Result := nil;
   image1 := nil;
   image2 := nil;
+  image3 := nil;
   reader := nil;
   dither1 := nil;
   dither2 := nil;
   quantizer := nil;
   palette := nil;
   canvas := nil;
-  change := False;
   try
     // Step 1 - Read image
-    image2 := TFPMemoryImage.Create(DAI_SCREEN_WIDTH, DAI_SCREEN_LINES);
     image1 := TFPMemoryImage.Create(0, 0);
+    image2 := TFPMemoryImage.Create(DAI_SCREEN_WIDTH, DAI_SCREEN_LINES);
+    image3 := TFPMemoryImage.Create(DAI_SCREEN_WIDTH, DAI_SCREEN_LINES);
     reader := TFPReaderPNG.Create;
     image1.LoadFromFile(inPath, reader);
     srcI := image1;
@@ -72,20 +73,18 @@ begin
       canvas := TFPImageCanvas.Create(image2);
       canvas.StretchDraw(0, 0, DAI_SCREEN_WIDTH, DAI_SCREEN_LINES, image1);
       srcI := image2;
-      dstI := image1;
-      change := True;
+      dstI := image3;
     end;
     // Step 3 - Color quantization
     if (quCol > 0) then begin
       quantizer := TFPOctreeQuantizer.Create();
       quantizer.ColorNumber := quCol;
-      quantizer.Add(image1);
+      quantizer.Add(srcI);
       palette := quantizer.Quantize();
       dither1 := TFPFloydSteinbergDitherer.Create(palette);
       dither1.UseAlpha := False;
       dither1.Dither(srcI, dstI);
       Swap(srcI, dstI);
-      change := True;
     end;
     // Step 4 - Dithering
     if (dither) then begin
@@ -93,15 +92,16 @@ begin
       dither2.UseAlpha := False;
       dither2.Dither(srcI, dstI);
       Swap(srcI, dstI);
-      change := True;
     end;
-    if (not change) or (dstI = image1) then begin
-      Result := image1;
+    Result := srcI;
+    if (Result = image1) then begin
       image1 := nil;
     end
-    else begin
-      Result := image2;
+    else if (Result = image2) then begin
       image2 := nil;
+    end
+    else if (Result = image3) then begin
+      image3 := nil;
     end;
   finally
     if (reader <> nil) then begin
@@ -112,6 +112,9 @@ begin
     end;
     if (image2 <> nil) then begin
       FreeAndNil(image2);
+    end;
+    if (image3 <> nil) then begin
+      FreeAndNil(image3);
     end;
     if (canvas <> nil) then begin
       FreeAndNil(canvas);

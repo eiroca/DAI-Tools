@@ -1,16 +1,33 @@
+(* Copyright (C) 2020-2026 Enrico Croce - AGPL >= 3.0
+*
+* This program is free software: you can redistribute it and/or modify it under the terms of the
+* GNU Affero General Public License as published by the Free Software Foundation, either version 3
+* of the License, or (at your option) any later version.
+*
+* This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+* even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+* Affero General Public License for more details.
+*
+* You should have received a copy of the GNU Affero General Public License along with this program.
+* If not, see <http://www.gnu.org/licenses/>.
+*
+*)
 program DTcli;
 
 {$mode objfpc}{$H+}
 
-uses {$IFDEF UNIX} {$IFDEF UseCThreads}
-  cthreads, {$ENDIF} {$ENDIF}
+uses
+  {$IFDEF UNIX}
+  {$IFDEF UseCThreads} cthreads, {$ENDIF}
+  {$ENDIF}
   Classes,
   SysUtils,
   CustApp,
   libDAI,
   libTools,
   libImage,
-  libGraphFrame, libBASIC,
+  libGraphFrame,
+  libBASIC,
   FPImage,
   uFilters;
 
@@ -67,7 +84,7 @@ const
   OPT_DITHER: ROption = (sName: 'd'; lName: 'dither'; suffix: ''; desc: 'dither ON/OFF');
   OPT_OPTIMIZE: ROption = (sName: 'z'; lName: 'optimize'; suffix: ''; desc: 'use DAI tricks to reduce the image size');
   OPT_XOR: ROption = (sName: 'x'; lName: 'xor'; suffix: ''; desc: 'apply xor to frames');
-  OPT_NOTRIM: ROption = (sName: 't'; lName: 'no-trim'; suffix: ''; desc: 'skip trim of common parts');
+  OPT_NOTRIM: ROption = (sName: 'n'; lName: 'no-trim'; suffix: ''; desc: 'skip trim of common parts');
 
   { TDAIToolCLI }
   procedure TDAIToolCLI.WriteError(const msg: string = '');
@@ -94,10 +111,10 @@ const
         sNames := sNames + sName + suffix;
         lNames.Add(lName + suffix);
         for o := Low(opts) to high(opts) do begin
+          lNames.Add(opts[o].lName + opts[o].suffix);
           if not CharInSet(opts[o].sName, os) then begin
             Include(os, opts[o].sName);
             sNames := sNames + opts[o].sName + opts[o].suffix;
-            lNames.Add(lName + opts[o].lName + opts[o].suffix);
           end;
         end;
       end;
@@ -114,7 +131,7 @@ const
     sNames: string;
     param: string;
     lNames: TStringList;
-    ok: boolean;
+    ok, cmdFound: boolean;
   begin
     paths := TStringList.Create;
     argPaths := TStringList.Create;
@@ -135,7 +152,7 @@ const
         if FindFirst(inPath, faAnyFile and not faDirectory, SR) = 0 then begin
           repeat
             if (inDir <> '') then begin
-              path := inDir + '\' + SR.Name;
+              path := IncludeTrailingPathDelimiter(inDir) + SR.Name;
             end
             else begin
               path := SR.Name;
@@ -147,27 +164,29 @@ const
       end;
       // Find the command
       ok := False;
+      cmdFound := False;
       for i := low(CMDS) to High(CMDS) do begin
         with CMDS[i] do begin
           if HasOption(sName, lName) then begin
+            cmdFound := True;
             param := GetOptionValue(sName, lName);
             ok := call(paths, param);
-            if (ok) then begin
-              Writeln('done!');
-            end
-            else begin
-              Writeln('KO!');
-              ok := True; // Avoid help
-            end;
             break;
           end;
         end;
       end;
-      if not ok then begin
+      if not cmdFound then begin
         CMDS[helpIdx].call(nil, '');
+        Terminate(0);
+      end
+      else if ok then begin
+        Writeln('done!');
+        Terminate(0);
+      end
+      else begin
+        Writeln('KO!');
+        Terminate(1);
       end;
-      //
-      Terminate(0);
     finally
       FreeAndNil(argPaths);
       FreeAndNil(opts);
@@ -180,7 +199,7 @@ const
   begin
     Result := ExtractFileDir(outPath);
     if (Result <> '') then begin
-      Result := Result + '\';
+      Result := IncludeTrailingPathDelimiter(Result);
     end;
     Result := Result + 'metadata.json';
   end;
@@ -196,8 +215,12 @@ const
       fileName := defName;
       fileExt := '.' + defExt;
     end
-    else if (outPath[Length(outPath)] = '\') then begin
-      filePath := outPath;
+    else if (outPath[Length(outPath)] = PathDelim) or (outPath[Length(outPath)] = '/') or (outPath[Length(outPath)] = '\') then begin
+      filePath := ExtractFileDir(outPath);
+      if (filePath = '') then begin
+        filePath := outPath;
+      end;
+      filePath := IncludeTrailingPathDelimiter(filePath);
       fileName := defName;
       fileExt := '.' + defExt;
       force := False;
@@ -249,7 +272,7 @@ const
   begin
     Result := IndexOfSaveFilter(param);
     if (Result < 0) then begin
-      WriteError('Invalid input type');
+      WriteError('Invalid output type');
       exit;
     end;
   end;
@@ -257,6 +280,8 @@ const
   function TDAIToolCLI.cmdConvertFile(const paths: TStrings; const param: string): boolean;
   var
     inType: integer;
+    inTypeOpt: string;
+    hasInType: boolean;
     outPath: string;
     outType: integer;
     ext, outName: string;
@@ -271,17 +296,26 @@ const
       exit;
     end;
     saveFilter := FindSaveFilter(outType);
-    inType := IndexOfLoadFilter(GetOptionValue(OPT_INTYPE.sName, OPT_INTYPE.lName));
+    inTypeOpt := GetOptionValue(OPT_INTYPE.sName, OPT_INTYPE.lName);
+    hasInType := (inTypeOpt <> '');
+    if hasInType then begin
+      inType := IndexOfLoadFilter(inTypeOpt);
+      if (inType < 0) then begin
+        Writeln('Invalid input type');
+        exit;
+      end;
+    end;
     outPath := _get(OPT_OUTPUT);
     for i := 0 to paths.Count - 1 do begin
       inPath := paths[i];
-      if (inType < 0) then begin
+      if not hasInType then begin
         ext := ExtractFileExt(inPath);
         if (length(ext) > 1) then begin
           ext := copy(ext, 2, length(ext) - 1);
         end;
         inType := IndexOfLoadFilter(ext);
         if (inType < 0) then begin
+          Writeln('Invalid input type');
           Result := False;
           Exit;
         end;
@@ -301,7 +335,7 @@ const
         Writeln(DAI_lastError());
         Exit;
       end;
-      Segment_writeMetadata(s, getMetadataPath(outPath));
+      Segment_writeMetadata(s, getMetadataPath(outName));
     end;
     Result := paths.Count > 0;
   end;
@@ -338,25 +372,33 @@ const
       s.Name := ChangeFileExt(ExtractFileName(outName), '');
       image := nil;
       try
-        image := prepareImage(inPath, quantize, dither);
-        Result := DAI_loadPNG(image, optimize, s);
-        if not Result then begin
-          Writeln(DAI_lastError());
-          Exit;
+        try
+          image := prepareImage(inPath, quantize, dither);
+          Result := DAI_loadPNG(image, optimize, s);
+          if not Result then begin
+            Writeln(DAI_lastError());
+            Exit;
+          end;
+          Result := saveFilter^.proc(outName, s);
+          if not Result then begin
+            Writeln(DAI_lastError());
+            Exit;
+          end;
+          Segment_writeMetadata(s, getMetadataPath(outName));
+        except
+          on E: Exception do begin
+            Writeln(E.Message);
+            Result := False;
+            Exit;
+          end;
         end;
-        Result := saveFilter^.proc(outName, s);
-        if not Result then begin
-          Writeln(DAI_lastError());
-          Exit;
-        end;
-        Segment_writeMetadata(s, getMetadataPath(outPath));
       finally
         if (image <> nil) then begin
           FreeAndNil(image);
         end;
       end;
     end;
-    Result := True;
+    Result := paths.Count > 0;
   end;
 
   function TDAIToolCLI.cmdConvertFrame(const paths: TStrings; const param: string): boolean;
@@ -413,11 +455,11 @@ const
           end;
         end;
         Result := saveFilter^.proc(outName, dst^);
-        Segment_writeMetadata(dst^, getMetadataPath(outPath));
         if not Result then begin
           Writeln(DAI_lastError());
           Exit;
         end;
+        Segment_writeMetadata(dst^, getMetadataPath(outName));
         idx := 1 - idx;
       finally
         if (image <> nil) then begin
@@ -425,7 +467,7 @@ const
         end;
       end;
     end;
-    Result := True;
+    Result := paths.Count > 0;
   end;
 
   constructor TDAIToolCLI.Create(TheOwner: TComponent);
@@ -503,14 +545,14 @@ const
         Writeln('  Command: --', lName, ' ', desc);
         for j := low(opts) to high(opts) do begin
           Write(' ');
-          if (suffix <> '') then begin
+          if (opts[j].suffix <> '') then begin
             Write('[');
           end;
           Write('-', opts[j].sName, '|--', opts[j].lName);
-          if (suffix = '::') then begin
+          if (opts[j].suffix = '::') then begin
             Write('[:val]');
           end;
-          if (suffix <> '') then begin
+          if (opts[j].suffix <> '') then begin
             Write(']');
           end;
           Writeln(' ', opts[j].desc);

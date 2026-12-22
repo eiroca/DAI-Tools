@@ -1,4 +1,4 @@
-(* Copyright (C) 2020-2021 Enrico Croce - AGPL >= 3.0
+(* Copyright (C) 2020-2026 Enrico Croce - AGPL >= 3.0
 *
 * This program is free software: you can redistribute it and/or modify it under the terms of the
 * GNU Affero General Public License as published by the Free Software Foundation, either version 3
@@ -35,8 +35,8 @@ var
   posX, posY: integer;
 begin
   posY := curScanLine;
-  if (posY + yl >= DAI_SCREEN_LINES) then begin
-    yl := DAI_SCREEN_LINES - posY;
+  if (posY + yl >= C.Height) then begin
+    yl := C.Height - posY;
   end;
   for j := 0 to yl - 1 do begin
     posX := (i * 8) * xl;
@@ -61,8 +61,8 @@ var
 begin
   posC := data1 * 16;
   posY := curScanLine;
-  if (posY + yl >= DAI_SCREEN_LINES) then begin
-    yl := DAI_SCREEN_LINES - posY;
+  if (posY + yl >= C.Height) then begin
+    yl := C.Height - posY;
   end;
   for j := 0 to yl - 1 do begin
     posX := (i * 8) * xl;
@@ -91,8 +91,8 @@ var
   c1, c2: integer;
 begin
   posY := curScanLine;
-  if (posY + yl >= DAI_SCREEN_LINES) then begin
-    yl := DAI_SCREEN_LINES - posY;
+  if (posY + yl >= C.Height) then begin
+    yl := C.Height - posY;
   end;
   c1 := data2 and $0F;
   c2 := (data2 shr 4) and $0F;
@@ -124,8 +124,8 @@ var
   c1, c2: integer;
 begin
   posY := curScanLine;
-  if (posY + yl >= DAI_SCREEN_LINES) then begin
-    yl := DAI_SCREEN_LINES - posY;
+  if (posY + yl >= C.Height) then begin
+    yl := C.Height - posY;
   end;
   posC := data1 * 16;
   c1 := data2 and $0F;
@@ -320,4 +320,3 @@ begin
 end;
 
 end.
-

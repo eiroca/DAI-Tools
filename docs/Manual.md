@@ -57,7 +57,7 @@ Usage:
   Command: --convert-frame generated a delta sequence
  [-o|--output] output file name (if missing is input file with extension changed)
  [-x|--xor] apply xor to frames
- [-t|--no-trim] skip trim of common parts
+ [-n|--no-trim] skip trim of common parts
 
 Input types allowed:
   bin -> BIN

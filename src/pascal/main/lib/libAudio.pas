@@ -1,4 +1,4 @@
-(* Copyright (C) 2020-2021 Enrico Croce - AGPL >= 3.0
+(* Copyright (C) 2020-2026 Enrico Croce - AGPL >= 3.0
 *
 * This program is free software: you can redistribute it and/or modify it under the terms of the
 * GNU Affero General Public License as published by the Free Software Foundation, either version 3
@@ -138,36 +138,46 @@ var
   hdr: RRIFFHeader;
   fmt: RWAVEfmt;
   dat: RWAVEdata;
+  dataSize: uint32;
 begin
   Result := False;
-  fs := TBufferedFileStream.Create(outPath, fmCreate);
+  fs := nil;
   try
-    hdr.RIFF := HEADER_RIFF;
-    hdr.size := 12 + 24 + 8 + w.durTot * 2;
-    hdr.WAVE := HEADER_WAVE;
-    fmt.Name := HEADER_FRMT;
-    fmt.size := 16;
-    fmt.wFormatTag := WAVE_PCM;
-    fmt.nChannels := 1;
-    fmt.nSamplesPerSec := 44100; // kHz Sample Rate
-    fmt.nAvgBytesPerSec := 44100 * 2 * 1; // (Sample Rate * Bit Size * Channels) / 8
-    fmt.nBlockAlign := 2;
-    fmt.wBitsPerSample := 16;
-    dat.Name := HEADER_DATA;
-    dat.size := w.durTot * 2;
-    fs.Write(hdr, sizeof(hdr));
-    fs.Write(fmt, sizeof(fmt));
-    fs.Write(dat, sizeof(dat));
-    for i := 0 to w.len - 1 do begin
-      with w do begin
-        for j := 0 to dur[i] - 1 do begin
-          fs.WriteWord(BIT2SAMPLE[bit[i]]);
+    try
+      fs := TBufferedFileStream.Create(outPath, fmCreate);
+      dataSize := uint32(w.durTot) * 2;
+      hdr.RIFF := HEADER_RIFF;
+      // RIFF size = file size - 8 (header + fmt + data header + data)
+      hdr.size := 12 + 24 + 8 - 8 + dataSize;
+      hdr.WAVE := HEADER_WAVE;
+      fmt.Name := HEADER_FRMT;
+      fmt.size := 16;
+      fmt.wFormatTag := WAVE_PCM;
+      fmt.nChannels := 1;
+      fmt.nSamplesPerSec := 44100; // kHz Sample Rate
+      fmt.nAvgBytesPerSec := 44100 * 2 * 1; // (Sample Rate * Bit Size * Channels) / 8
+      fmt.nBlockAlign := 2;
+      fmt.wBitsPerSample := 16;
+      dat.Name := HEADER_DATA;
+      dat.size := dataSize;
+      fs.Write(hdr, sizeof(hdr));
+      fs.Write(fmt, sizeof(fmt));
+      fs.Write(dat, sizeof(dat));
+      for i := 0 to w.len - 1 do begin
+        with w do begin
+          for j := 0 to dur[i] - 1 do begin
+            fs.WriteWord(BIT2SAMPLE[bit[i]]);
+          end;
         end;
       end;
+      Result := True;
+    except
+      Result := False;
     end;
-    Result := True;
   finally
-    fs.Free;
+    if (fs <> nil) then begin
+      fs.Free;
+    end;
   end;
 end;
 
@@ -175,75 +185,110 @@ function Audio_Load(const inPath: string; var w: RAudio): boolean;
 var
   fs: TBufferedFileStream;
   i: integer;
-  hdr: RRIFFHeader;
+  riff: RRIFFHeader;
   fmt: RWAVEfmt;
-  dat: RWAVEdata;
+  chunkName: FCS;
+  chunkSize: uint32;
+  fmtOk: boolean;
+  dataStart, dataSize: int64;
   cnt: integer;
   v: int16;
+  buf: array of byte;
 begin
   Result := False;
   Audio_Init(w);
-  hdr.size := 0;
-  fmt.size := 0;
-  dat.size := 0;
-  fs := TBufferedFileStream.Create(inPath, fmOpenRead);
+  fs := nil;
+  fmtOk := False;
+  dataStart := -1;
+  dataSize := 0;
   try
-    while True do begin
-      if (fs.Size < 44) then begin
-        break;
+    try
+      fs := TBufferedFileStream.Create(inPath, fmOpenRead);
+      if (fs.Size < SizeOf(riff) + 8) then begin
+        exit;
       end;
-      if fs.Read(hdr, SizeOf(hdr)) <> SizeOf(hdr) then begin
-        break;
+      if fs.Read(riff, SizeOf(riff)) <> SizeOf(riff) then begin
+        exit;
       end;
-      if fs.Read(fmt, SizeOf(fmt)) <> SizeOf(fmt) then begin
-        break;
+      if (riff.RIFF <> HEADER_RIFF) or (riff.WAVE <> HEADER_WAVE) then begin
+        exit;
       end;
-      if fs.Read(dat, SizeOf(dat)) <> SizeOf(dat) then begin
-        break;
+      while (fs.Position + 8) <= fs.Size do begin
+        if fs.Read(chunkName, SizeOf(chunkName)) <> SizeOf(chunkName) then begin
+          exit;
+        end;
+        if fs.Read(chunkSize, SizeOf(chunkSize)) <> SizeOf(chunkSize) then begin
+          exit;
+        end;
+        if (int64(chunkSize) > (fs.Size - fs.Position)) then begin
+          exit;
+        end;
+        if (chunkName = HEADER_FRMT) then begin
+          if (chunkSize < 16) then begin
+            exit;
+          end;
+          SetLength(buf, chunkSize);
+          if fs.Read(buf[0], chunkSize) <> chunkSize then begin
+            exit;
+          end;
+          fmt.Name := HEADER_FRMT;
+          fmt.size := chunkSize;
+          Move(buf[0], fmt.wFormatTag, 16);
+          fmtOk := True;
+        end
+        else if (chunkName = HEADER_DATA) then begin
+          dataStart := fs.Position;
+          dataSize := chunkSize;
+          break;
+        end
+        else begin
+          fs.Position := fs.Position + chunkSize;
+        end;
+        if odd(chunkSize) then begin
+          if (fs.Position < fs.Size) then begin
+            fs.Position := fs.Position + 1;
+          end;
+        end;
       end;
-      if (hdr.RIFF <> HEADER_RIFF) then begin
-        break;
+      if (not fmtOk) or (dataStart < 0) then begin
+        exit;
       end;
-      if (hdr.WAVE <> HEADER_WAVE) then begin
-        break;
+      if (dataSize < 0) or (dataStart + dataSize > fs.Size) then begin
+        exit;
       end;
-      if fmt.Name <> HEADER_FRMT then begin
-        break;
+      if (fmt.wFormatTag <> WAVE_PCM) then begin
+        exit;
       end;
-      if fmt.size <> 16 then begin
-        break;
+      if (fmt.nChannels <> 1) then begin
+        exit;
       end;
-      if fmt.wFormatTag <> WAVE_PCM then begin
-        break;
+      if (fmt.nSamplesPerSec <> 44100) then begin
+        exit;
       end;
-      if fmt.nChannels <> 1 then begin
-        break;
+      if (fmt.nAvgBytesPerSec <> 44100 * 2 * 1) then begin
+        exit;
       end;
-      if fmt.nSamplesPerSec <> 44100 then begin
-        break;
+      if (fmt.nBlockAlign <> 2) then begin
+        exit;
       end;
-      if fmt.nAvgBytesPerSec <> 44100 * 2 * 1 then begin
-        break;
+      if (fmt.wBitsPerSample <> 16) then begin
+        exit;
       end;
-      if fmt.nBlockAlign <> 2 then begin
-        break;
-      end;
-      if fmt.wBitsPerSample <> 16 then begin
-        break;
-      end;
-      if dat.Name <> HEADER_DATA then begin
-        break;
-      end;
-      cnt := dat.size div 2;
+      fs.Position := dataStart;
+      cnt := dataSize div 2;
       for i := 0 to cnt - 1 do begin
         v := int16(fs.ReadWord());
         Audio_Append(w, (v >= 0), 1);
       end;
+      Audio_Trunc(w);
       Result := True;
-      break;
+    except
+      Result := False;
     end;
   finally
-    fs.Free;
+    if (fs <> nil) then begin
+      fs.Free;
+    end;
   end;
 end;
 

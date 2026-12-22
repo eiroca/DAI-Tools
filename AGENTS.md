@@ -13,9 +13,15 @@ lazbuild DAITools.lpi   # GUI (LCL)
 lazbuild --build-mode=Debug DTcli.lpi
 ```
 
-- Build modes are `Default`, `Debug`, and `Release`.
-- `.lpi` targets and unit output use `$Env(BUILD_PATH)`; with it unset, artifacts go to `src/pascal/main/DAI-Tools/` (`DTcli`, `DAITools`, `lib/x86_64-linux/`). That output directory is not gitignored—do not commit it.
-- There is no automated test suite, CI, or linter. Verify changes with `./DAI-Tools/DTcli -h` and conversions against sample files in `DAI/working/`.
+- Build modes are `Default`, `Debug`, and `Release` for the main projects; the `tests` project currently has a `Default` build mode.
+- `.lpi` targets and unit output use `$Env(BUILD_PATH)`; with it unset, artifacts go to `src/pascal/main/DAI-Tools/` (`DTcli`, `DAITools`, `lib/x86_64-linux/`) and `src/pascal/tests/tests/` (`tests`). Those output directories are not gitignored—do not commit them.
+- Library unit tests live in `src/pascal/tests/tests.lpi` (FPCUnit console runner):
+  ```sh
+  cd src/pascal/tests
+  BUILD_PATH=/tmp/opencode/dai-build/ lazbuild tests.lpi
+  /tmp/opencode/dai-build/tests/Default/tests --format=plain --all
+  ```
+  There is no CI or linter. Also verify CLI/GUI changes with `./DAI-Tools/DTcli -h` and conversions against sample files in `DAI/working/`.
 
 ## Layout
 

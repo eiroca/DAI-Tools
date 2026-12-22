@@ -28,7 +28,7 @@ type
   VariableVal = record
     case integer of
       0: (b: array[0..3] of byte);
-      1: (i: Int32);
+      1: (i: int32);
   end;
 
 procedure decodeFPT(const v: VariableVal; out sm, se: boolean; out e, c: integer; out m: double);
@@ -49,7 +49,7 @@ type
   RSingle = record
     case integer of
       0: (b: array[0..3] of byte);
-      1: (i: Int32);
+      1: (i: int32);
       2: (s: single);
   end;
 
@@ -249,13 +249,13 @@ begin
       dm := sm;
       de := 0;
     end;
-    v.i:= dm;
+    v.i := dm;
     if ds then begin
       v.b[3] := $80;
     end;
     v.b[3] := v.b[3] or (de and $7F);
   end;
-  Result:= true;
+  Result := True;
 end;
 
 initialization

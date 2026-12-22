@@ -1,4 +1,4 @@
-(* Copyright (C) 2020-2021 Enrico Croce - AGPL >= 3.0
+(* Copyright (C) 2020-2026 Enrico Croce - AGPL >= 3.0
 *
 * This program is free software: you can redistribute it and/or modify it under the terms of the
 * GNU Affero General Public License as published by the Free Software Foundation, either version 3
@@ -60,7 +60,7 @@ type
     unit_color: boolean;
     color_reg: integer;
     color_sel: integer;
-    //
+
     data_size: integer;
     line_width: integer;
     line_colCnt: integer;
@@ -103,7 +103,8 @@ const
 
 function DAI_encodeControlWord(resolution: integer; mode: integer; repLines: integer; enable_change: boolean; unit_color: boolean; color_reg: integer; color_sel: integer): word;
 begin
-  Result := mode shl 14 + resolution shl 12 + repLines shl 8 + ENABLE_CHANGE_val[enable_change] + UNIT_COLOR_val[unit_color] + color_sel shl 4 + color_reg;
+  Result := word(((mode and $03) shl 14) or ((resolution and $03) shl 12) or ((repLines and $0F) shl 8) or ENABLE_CHANGE_val[enable_change] or
+    UNIT_COLOR_val[unit_color] or ((color_reg and $03) shl 4) or (color_sel and $0F));
 end;
 
 function DAI_decodeControlWord(var seg: RSegment; var curAddr: integer): ControlWord;
@@ -159,7 +160,7 @@ begin
   curLin := 0;
   with fbi do begin
     for e in EMode do begin
-      with  stat[e] do begin
+      with stat[e] do begin
         min := MaxInt;
         max := 0;
         col_16 := False;
@@ -242,7 +243,7 @@ begin
       Inc(curLin, CW.line_dotHei);
     end;
     for e in EMode do begin
-      with  stat[e] do begin
+      with stat[e] do begin
         if (min > max) then begin
           min := max;
         end;
@@ -256,9 +257,11 @@ function DAI_initFont(const path: string): boolean;
 var
   fs: TFileStream;
 begin
-  fs := TFileStream.Create(Path, fmOpenRead);
+  Result := False;
+  fs := nil;
   try
     try
+      fs := TFileStream.Create(Path, fmOpenRead);
       if (fs.Size <> FONTCHAR_SIZE) then begin
         exit;
       end;
@@ -268,7 +271,9 @@ begin
       Result := False;
     end;
   finally
-    fs.Free;
+    if (fs <> nil) then begin
+      fs.Free;
+    end;
   end;
 end;
 
@@ -346,7 +351,7 @@ begin
     if (CW.enable_change) then begin
       s := s + Format(' P%x=%x', [CW.color_reg, CW.color_sel]);
     end;
-    if (md = 'F') or (md = 'R') then begin
+    if CW.unit_color then begin
       data1 := seg.Data[curAddr];
       Dec(curAddr);
       data2 := seg.Data[curAddr];
@@ -403,17 +408,19 @@ begin
       Inc(pos);
     end
     else if (s[pos] = '[') then begin
-      while (s[pos] <> ']') and (pos <= l) do begin
+      while (pos <= l) and (s[pos] <> ']') do begin
         Inc(pos);
       end;
-      Inc(pos);
+      if (pos <= l) then begin
+        Inc(pos);
+      end;
     end
     else begin
       start := pos;
       Inc(pos);
       off := 1;
       while (pos <= l) do begin
-        if (s[pos] = ' ') then begin
+        if (s[pos] = ' ') or (s[pos] = #9) then begin
           off := 0;
           break;
         end;
@@ -423,6 +430,77 @@ begin
       Break;
     end;
   end;
+end;
+
+procedure _parseBraceTokens(const s: string; var curPos: longint);
+var
+  l, start, p, reg, v: integer;
+  tok, part, rest: string;
+begin
+  l := Length(s);
+  while (curPos <= l) do begin
+    while (curPos <= l) and ((s[curPos] = ' ') or (s[curPos] = #9)) do begin
+      Inc(curPos);
+    end;
+    if (curPos > l) or (s[curPos] <> '[') then begin
+      break;
+    end;
+    Inc(curPos);
+    start := curPos;
+    while (curPos <= l) and (s[curPos] <> ']') do begin
+      Inc(curPos);
+    end;
+    if (curPos > l) then begin
+      break;
+    end;
+    tok := Copy(s, start, curPos - start);
+    Inc(curPos);
+    if (Length(tok) >= 2) and ((tok[1] = 'P') or (tok[1] = 'p')) and (tok[2] = ':') then begin
+      rest := Copy(tok, 3, Length(tok) - 2);
+      reg := 0;
+      while (reg < 4) and (rest <> '') do begin
+        p := Pos(',', rest);
+        if (p = 0) then begin
+          part := rest;
+          rest := '';
+        end
+        else begin
+          part := Copy(rest, 1, p - 1);
+          Delete(rest, 1, p);
+        end;
+        if TryStrToInt('$' + Trim(part), v) then begin
+          DAI_COLORREG[reg] := v and $0F;
+        end;
+        Inc(reg);
+      end;
+    end;
+  end;
+end;
+
+function _parseColorChange(const s: string; var curPos: longint; out colorReg, colorSel: integer): boolean;
+var
+  savePos, p: integer;
+  tok, regStr, selStr: string;
+begin
+  Result := False;
+  colorReg := 0;
+  colorSel := 0;
+  savePos := curPos;
+  tok := _getToken(s, curPos);
+  if (Length(tok) >= 4) and ((tok[1] = 'P') or (tok[1] = 'p')) then begin
+    p := Pos('=', tok);
+    if (p > 2) and (p < Length(tok)) then begin
+      regStr := Copy(tok, 2, p - 2);
+      selStr := Copy(tok, p + 1, Length(tok) - p);
+      if TryStrToInt('$' + regStr, colorReg) and TryStrToInt('$' + selStr, colorSel) then begin
+        colorReg := colorReg and $03;
+        colorSel := colorSel and $0F;
+        Result := True;
+        exit;
+      end;
+    end;
+  end;
+  curPos := savePos;
 end;
 
 function _getWord(s: string; var pos: longint; out w: integer): boolean;
@@ -446,11 +524,11 @@ begin
           v := Hex2Dec(c);
           if (v1 = -1) or (v = v1) then begin
             v1 := v;
-            bit := true;
+            bit := True;
           end
           else if (v2 = -1) or (v = v2) then begin
             v2 := v;
-            bit := false;
+            bit := False;
           end
           else begin
             break;
@@ -501,7 +579,8 @@ var
   w, h, c: integer;
   cw: word;
   addr: integer;
-  palette, Text, fill: boolean;
+  palette, Text, fill, enableChange: boolean;
+  colorReg, colorSel: integer;
 begin
   Result := False;
   msg := '';
@@ -522,6 +601,7 @@ begin
       exit;
     end;
     curPos := 1;
+    _parseBraceTokens(s, curPos);
     t := _getToken(s, curPos);
     if (t = '') then begin
       msg := 'Wrong Resolution: ' + s;
@@ -550,7 +630,7 @@ begin
       msg := 'Wrong Command: ' + s;
       exit;
     end;
-    c := Pos(t, 'FRGT');
+    c := Pos(t[1], 'FRGT');
     if (c = 0) then begin
       msg := 'Wrong Command: ' + s;
       exit;
@@ -558,8 +638,12 @@ begin
     palette := length(t) = 2;
     fill := (c = 1) or (c = 2);
     Text := (c = 2) or (c = 4);
-    m := BOOL2INT[not Text] * 2 + BOOL2INT[palette];
-    cw := DAI_encodeControlWord(r, m, h - 1, False, fill, 0, 0);
+    m := BOOL2INT[not palette] * 2 + BOOL2INT[Text];
+    enableChange := _parseColorChange(s, curPos, colorReg, colorSel);
+    if enableChange then begin
+      DAI_COLORREG[colorReg] := colorSel;
+    end;
+    cw := DAI_encodeControlWord(r, m, h - 1, enableChange, fill, colorReg, colorSel);
     _writeWord(seg, addr, cw);
     case c of
       1: begin // F
@@ -596,7 +680,7 @@ begin
       end;
     end;
   end;
-  Segment_slice(seg, addr, $BFFF);
+  Segment_slice(seg, addr + 1, $BFFF);
   Result := True;
 end;
 

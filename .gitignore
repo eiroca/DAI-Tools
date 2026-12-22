@@ -2,4 +2,5 @@
 *.bak
 *.lps
 **/Thumbs.db
-/src/pascal/main/DAI-Tools
+/src/pascal/main/DAITools
+/src/pascal/main/DTcli

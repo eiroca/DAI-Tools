@@ -1,4 +1,4 @@
-(* Copyright (C) 2020-2021 Enrico Croce - AGPL >= 3.0
+(* Copyright (C) 2020-2026 Enrico Croce - AGPL >= 3.0
 *
 * This program is free software: you can redistribute it and/or modify it under the terms of the
 * GNU Affero General Public License as published by the Free Software Foundation, either version 3
@@ -68,7 +68,7 @@ begin
       end;
     end;
     n := newn;
-  until (n < 14); //(n = 0);
+  until (n = 0);
   C1 := idx[15];
   C2 := idx[14];
   if (freq[c2] = 0) then begin // 1 color only
@@ -291,7 +291,7 @@ begin
   // Step 2 -> merge equal row
   curLin := 0;
   nxtLin := 1;
-  while (nxtLin < (DAI_SCREEN_LINES - 1)) do begin
+  while (nxtLin < DAI_SCREEN_LINES) do begin
     if _compareRows(Screen[curLin], Screen[nxtLin]) then begin
       Inc(Screen[curLin].h, Screen[nxtLin].h);
       Screen[nxtLin].h := 0;
@@ -303,7 +303,7 @@ begin
   end;
   // Step 3 -> try to reduce horiz res
   curLin := 0;
-  while (curLin < (DAI_SCREEN_LINES - 1)) do begin
+  while (curLin < DAI_SCREEN_LINES) do begin
     with Screen[curLin] do begin
       r := 0;
       for i := 2 downto 0 do begin
@@ -341,7 +341,7 @@ begin
   // Step 4 -> generate frame buffer
   addr := $BFFF;
   curLin := 0;
-  while (curLin < (DAI_SCREEN_LINES - 1)) do begin
+  while (curLin < DAI_SCREEN_LINES) do begin
     ht := screen[curLin].h;
     nc := screen[curLin].colCnt;
     while (ht > 0) do begin

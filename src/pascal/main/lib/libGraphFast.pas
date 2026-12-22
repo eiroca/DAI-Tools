@@ -1,4 +1,4 @@
-(* Copyright (C) 2020-2021 Enrico Croce - AGPL >= 3.0
+(* Copyright (C) 2020-2026 Enrico Croce - AGPL >= 3.0
 *
 * This program is free software: you can redistribute it and/or modify it under the terms of the
 * GNU Affero General Public License as published by the Free Software Foundation, either version 3
@@ -34,8 +34,8 @@ var
   posX, posY: integer;
 begin
   posY := curScanLine;
-  if (posY + yl >= DAI_SCREEN_LINES) then begin
-    yl := DAI_SCREEN_LINES - posY;
+  if (posY + yl >= C.Height) then begin
+    yl := C.Height - posY;
   end;
   for j := 0 to yl - 1 do begin
     posX := (i * 8) * xl;
@@ -54,25 +54,24 @@ end;
 // Skip pixel 4 and 8 to resize to 352 pixel width
 procedure _fastDrawBlockGraph4_528(data1, data2: integer; i, curScanLine, xl, yl: integer; C: TFPCustomImage); inline;
 var
-  j, k: integer;
+  j, k, p: integer;
   col: TFPColor;
   colIdx: integer;
   posX, posY: integer;
 begin
   posY := curScanLine;
-  if (posY + yl >= DAI_SCREEN_LINES) then begin
-    yl := DAI_SCREEN_LINES - posY;
+  if (posY + yl >= C.Height) then begin
+    yl := C.Height - posY;
   end;
   for j := 0 to yl - 1 do begin
-    posX := (i * 6) * xl;
-    for k := 0 to 6 do begin
-      if (k = 4) then begin
-        continue;
+    for k := 0 to 7 do begin
+      p := i * 8 + k;
+      posX := ((p * 2) div 3) * xl;
+      if (posX >= 0) and (posX < C.Width) then begin
+        colIdx := (((data1 shr (7 - k)) and $01) shl 1) or ((data2 shr (7 - k)) and $01);
+        col := DAI_PALETTE[DAI_COLORREG[colIdx]];
+        C.Colors[posX, posY] := col;
       end;
-      colIdx := (((data1 shr (7 - k)) and $01) shl 1) or ((data2 shr (7 - k)) and $01);
-      col := DAI_PALETTE[DAI_COLORREG[colIdx]];
-      C.Colors[posX, posY] := col;
-      Inc(posX);
     end;
     Inc(posY);
   end;
@@ -87,8 +86,8 @@ var
 begin
   posC := data1 * 16;
   posY := curScanLine;
-  if (posY + yl >= DAI_SCREEN_LINES) then begin
-    yl := DAI_SCREEN_LINES - posY;
+  if (posY + yl >= C.Height) then begin
+    yl := C.Height - posY;
   end;
   for j := 0 to yl - 1 do begin
     posX := (i * 8) * xl;
@@ -108,25 +107,27 @@ end;
 
 procedure _fastDrawBlockText4_528(data1, data2: integer; i, curScanLine, xl, yl: integer; C: TFPCustomImage); inline;
 var
-  j, k: integer;
+  j, k, p: integer;
   col: TFPColor;
   charData, colIdx: integer;
   posX, posY, posC: integer;
 begin
   posC := data1 * 16;
   posY := curScanLine;
-  if (posY + yl >= DAI_SCREEN_LINES) then begin
-    yl := DAI_SCREEN_LINES - posY;
+  if (posY + yl >= C.Height) then begin
+    yl := C.Height - posY;
   end;
   for j := 0 to yl - 1 do begin
-    posX := (i * 6) * xl;
     charData := FONT[posC];
     Inc(posC);
-    for k := 2 to 7 do begin
-      colIdx := ((charData shr k) and $01) or (((data2 shr k) and $01) shl 1);
-      col := DAI_PALETTE[DAI_COLORREG[colIdx]];
-      C.Colors[posX, posY] := col;
-      Inc(posX);
+    for k := 0 to 7 do begin
+      p := i * 8 + k;
+      posX := ((p * 2) div 3) * xl;
+      if (posX >= 0) and (posX < C.Width) then begin
+        colIdx := ((charData shr k) and $01) or (((data2 shr k) and $01) shl 1);
+        col := DAI_PALETTE[DAI_COLORREG[colIdx]];
+        C.Colors[posX, posY] := col;
+      end;
     end;
     Inc(posY);
   end;
@@ -143,8 +144,8 @@ begin
   posY := curScanLine;
   c1 := data2 and $0F;
   c2 := (data2 shr 4) and $0F;
-  if (posY + yl >= DAI_SCREEN_LINES) then begin
-    yl := DAI_SCREEN_LINES - posY;
+  if (posY + yl >= C.Height) then begin
+    yl := C.Height - posY;
   end;
   for j := 0 to yl - 1 do begin
     posX := (i * 8) * xl;
@@ -167,7 +168,7 @@ end;
 
 procedure _fastDrawBlockGraph16_528(data1, data2: integer; i, curScanLine, xl, yl: integer; C: TFPCustomImage); inline;
 var
-  j, k: integer;
+  j, k, p: integer;
   col: TFPColor;
   colIdx: integer;
   posX, posY: integer;
@@ -176,24 +177,23 @@ begin
   posY := curScanLine;
   c1 := data2 and $0F;
   c2 := (data2 shr 4) and $0F;
-  if (posY + yl >= DAI_SCREEN_LINES) then begin
-    yl := DAI_SCREEN_LINES - posY;
+  if (posY + yl >= C.Height) then begin
+    yl := C.Height - posY;
   end;
   for j := 0 to yl - 1 do begin
-    posX := (i * 6) * xl;
-    for k := 0 to 6 do begin
-      if (k = 4) then begin
-        continue;
+    for k := 0 to 7 do begin
+      p := i * 8 + k;
+      posX := ((p * 2) div 3) * xl;
+      if (posX >= 0) and (posX < C.Width) then begin
+        if ((data1 shr (7 - k)) and $01) <> 0 then begin
+          colIdx := c2;
+        end
+        else begin
+          colIdx := c1;
+        end;
+        col := DAI_PALETTE[colIdx];
+        C.Colors[posX, posY] := col;
       end;
-      if ((data1 shr (7 - k)) and $01) <> 0 then begin
-        colIdx := c2;
-      end
-      else begin
-        colIdx := c1;
-      end;
-      col := DAI_PALETTE[colIdx];
-      C.Colors[posX, posY] := col;
-      Inc(posX);
     end;
     Inc(posY);
   end;
@@ -208,8 +208,8 @@ var
   c1, c2: integer;
 begin
   posY := curScanLine;
-  if (posY + yl >= DAI_SCREEN_LINES) then begin
-    yl := DAI_SCREEN_LINES - posY;
+  if (posY + yl >= C.Height) then begin
+    yl := C.Height - posY;
   end;
   posC := data1 * 16;
   c1 := data2 and $0F;
@@ -239,35 +239,37 @@ end;
 
 procedure _fastDrawBlockText16_528(data1, data2: integer; i, curScanLine, xl, yl: integer; C: TFPCustomImage); inline;
 var
-  j, k: integer;
+  j, k, p: integer;
   col: TFPColor;
   charData, colIdx: integer;
   posX, posY, posC: integer;
   c1, c2: integer;
 begin
   posY := curScanLine;
-  if (posY + yl >= DAI_SCREEN_LINES) then begin
-    yl := DAI_SCREEN_LINES - posY;
+  if (posY + yl >= C.Height) then begin
+    yl := C.Height - posY;
   end;
   posC := data1 * 16;
   c1 := data2 and $0F;
   c2 := (data2 shr 4) and $0F;
   for j := 0 to yl - 1 do begin
-    posX := (i * 6) * xl;
     charData := FONT[posC];
     if (j mod 3) = 2 then begin
       Inc(posC);
     end;
-    for k := 2 to 7 do begin
-      if ((charData shr k) and $01) <> 0 then begin
-        colIdx := c2;
-      end
-      else begin
-        colIdx := c1;
+    for k := 0 to 7 do begin
+      p := i * 8 + k;
+      posX := ((p * 2) div 3) * xl;
+      if (posX >= 0) and (posX < C.Width) then begin
+        if ((charData shr k) and $01) <> 0 then begin
+          colIdx := c2;
+        end
+        else begin
+          colIdx := c1;
+        end;
+        col := DAI_PALETTE[colIdx];
+        C.Colors[posX, posY] := col;
       end;
-      col := DAI_PALETTE[colIdx];
-      C.Colors[posX, posY] := col;
-      Inc(posX);
     end;
     Inc(posY);
   end;
@@ -482,4 +484,3 @@ begin
 end;
 
 end.
-

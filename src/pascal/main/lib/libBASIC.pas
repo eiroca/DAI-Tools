@@ -1,4 +1,4 @@
-(* Copyright (C) 2020-2021 Enrico Croce - AGPL >= 3.0
+(* Copyright (C) 2020-2026 Enrico Croce - AGPL >= 3.0
 *
 * This program is free software: you can redistribute it and/or modify it under the terms of the
 * GNU Affero General Public License as published by the Free Software Foundation, either version 3
@@ -49,30 +49,30 @@ const
 
 type
   RBasicSettings = record
-    //
+
     SEP_SPACE: string;
     SEP_ARG: string;
     SEP_LIST: string;
     SEP_STMT: string;
     SEP_EQUAL: string;
-    //
+
     TYPE_FLOAT: string;
     TYPE_INTEGER: string;
     TYPE_STRING: string;
-    //
+
     FMT_LINENR: string;
     FMT_LINENR_START: string;
     FMT_LINENR_RANGE: string;
     FMT_LINENR_RANGEALT: string;
-    //
+
     FMT_OPER: string;
     FMT_OPERALT: string;
-    //
+
     FMT_INTEGER: string;
     FMT_HEX: string;
     FMT_STRING: string;
     FMT_QSTRING: string;
-    //
+
     FPT_DAILIKE: boolean;
   end;
 
@@ -118,6 +118,7 @@ type
     code: array of byte;
     dataLen: integer;
     Data: array of byte;
+    reqType: integer;
     Lines: array of LineRef;
     vars: array of VariableRef;
   end;
@@ -156,7 +157,7 @@ var
   FUNCS: array[0..39] of RFunction;
   OPERS: array[0..$1F] of ROperator;
 
-(* Decoding *)
+  (* Decoding *)
 
 function decodeStatement(var ctx: RBasicContext): string; forward;
 function decodeExpression(var ctx: RBasicContext): string; forward;
@@ -826,7 +827,7 @@ begin
   if (token < Low(TOKENS)) or (token > High(TOKENS)) then begin
     exit;
   end;
-  with  TOKENS[token] do begin
+  with TOKENS[token] do begin
     Result := Name;
     if (decoder <> nil) then begin
       if (Result <> '') then begin
@@ -926,6 +927,8 @@ function encodeLineNR(var ctx: RBasicContext; const line: string; var pos: integ
 function encodeCommand(var ctx: RBasicContext; const line: string; var pos: integer; var lineLen: integer): integer; forward;
 function encodeExpr(var ctx: RBasicContext; const line: string; var pos, outLen: integer; var typ: integer): integer; forward;
 function encodeTerm(var ctx: RBasicContext; const line: string; var pos, outLen: integer; prio: integer; var typ: integer): integer; forward;
+function encodePrimary(var ctx: RBasicContext; const line: string; var pos, outLen: integer; var typ: integer): integer; forward;
+function encodeUnary(var ctx: RBasicContext; const line: string; var pos, outLen: integer; var typ: integer): integer; forward;
 
 function IsNumber(const c: char): boolean; inline;
 begin
@@ -934,7 +937,7 @@ end;
 
 function IsHexNumber(const c: char): boolean; inline;
 begin
-  Result := CharInSet(c, ['0'..'9', 'A'..'F']);
+  Result := CharInSet(c, ['0'..'9', 'A'..'F', 'a'..'f']);
 end;
 
 function IsInteger(const c: char): boolean; inline;
@@ -1010,6 +1013,9 @@ end;
 function pushWord(var ctx: RBasicContext; w: integer): integer;
 begin
   with ctx do begin
+    if (codeLen + 1) >= Length(code) then begin
+      SetLength(code, Length(code) + 4096);
+    end;
     Result := codeLen;
     code[codeLen] := (w shr 8) and $FF;
     Inc(codeLen);
@@ -1023,41 +1029,56 @@ var
   i: integer;
 begin
   with ctx do begin
+    if (codeLen + 3) >= Length(code) then begin
+      SetLength(code, Length(code) + 4096);
+    end;
     Result := codeLen;
     for i := 3 downto 0 do begin
       code[codeLen + i] := dw and $FF;
       dw := dw shr 8;
     end;
+    Inc(codeLen, 4);
   end;
 end;
 
 function pushByte(var ctx: RBasicContext; b: integer): integer;
 begin
   with ctx do begin
+    if codeLen >= Length(code) then begin
+      SetLength(code, Length(code) + 4096);
+    end;
     Result := codeLen;
     code[codeLen] := b;
     Inc(codeLen);
   end;
 end;
 
-procedure InsertByte(var ctx: RBasicContext; const codePos: integer; vl: integer);
+procedure InsertByte(var ctx: RBasicContext; const atPos: integer; vl: integer);
 var
   pos: integer;
 begin
-  if (codePos < 0) or (codePos > ctx.codeLen) then begin
+  if (atPos < 0) or (atPos > ctx.codeLen) then begin
     exit;
   end;
-  pos := ctx.codeLen + 1;
-  while (pos <> codePos) do begin
-    ctx.code[pos] := ctx.code[pos - 1];
-    Dec(pos);
+  with ctx do begin
+    if (codeLen + 1) >= Length(code) then begin
+      SetLength(code, Length(code) + 4096);
+    end;
+    pos := codeLen;
+    while (pos > atPos) do begin
+      code[pos] := code[pos - 1];
+      Dec(pos);
+    end;
+    code[atPos] := vl;
+    Inc(codeLen);
   end;
-  ctx.code[pos] := vl;
 end;
 
 procedure changeToken(var ctx: RBasicContext; const newToken: integer);
 begin
-  ctx.code[ctx.codeLen] := newToken;
+  if (ctx.codeLen > 0) then begin
+    ctx.code[ctx.codeLen - 1] := newToken;
+  end;
 end;
 
 function findToken(const tokens: array of string; const line: string; var pos: integer): integer;
@@ -1072,7 +1093,7 @@ begin
   for i := Low(tokens) to high(tokens) do begin
     tn := tokens[i];
     tl := length(tn);
-    if (tl > 0) and (tl < cl) then begin
+    if (tl > 0) and (tl <= cl) then begin
       cn := Copy(line, pos, tl);
       if tn = cn then begin
         Result := i;
@@ -1085,19 +1106,23 @@ end;
 function findBasicToken(const line: string; const cmdPos: integer): integer;
 var
   i: integer;
-  tl, cl: integer;
+  tl, cl, bestLen: integer;
   tn, cn: string;
 begin
   Result := -1;
+  bestLen := 0;
   cl := Length(line) - cmdPos + 1;
   for i := Low(TOKENS) to high(TOKENS) do begin
     tn := TOKENS[i].Name;
+    if Pos(' ', tn) > 0 then begin
+      continue; // multi-word commands are encoded by the base token encoder
+    end;
     tl := length(tn);
-    if (tl > 0) and (tl < cl) then begin
+    if (tl > bestLen) and (tl <= cl) then begin
       cn := Copy(line, cmdPos, tl);
       if tn = cn then begin
         Result := i;
-        break;
+        bestLen := tl;
       end;
     end;
   end;
@@ -1106,19 +1131,20 @@ end;
 function findBasicFunction(const line: string; const cmdPos: integer): integer;
 var
   i: integer;
-  tl, cl: integer;
+  tl, cl, bestLen: integer;
   tn, cn: string;
 begin
   Result := -1;
+  bestLen := 0;
   cl := Length(line) - cmdPos + 1;
   for i := Low(FUNCS) to high(FUNCS) do begin
     tn := FUNCS[i].Name;
     tl := length(tn);
-    if (tl > 0) and (tl < cl) then begin
+    if (tl > bestLen) and (tl <= cl) then begin
       cn := Copy(line, cmdPos, tl);
       if tn = cn then begin
         Result := i;
-        break;
+        bestLen := tl;
       end;
     end;
   end;
@@ -1138,7 +1164,55 @@ begin
     end;
     tn := OPERS[i].Name;
     tl := length(tn);
-    if (tl > 0) and (tl < cl) then begin
+    if (tl > 0) and (tl <= cl) then begin
+      cn := Copy(line, cmdPos, tl);
+      if tn = cn then begin
+        Result := i;
+        break;
+      end;
+    end;
+  end;
+end;
+
+function findUnaryOper(const line: string; const cmdPos: integer): integer;
+var
+  i: integer;
+  tl, cl: integer;
+  tn, cn: string;
+begin
+  Result := -1;
+  cl := Length(line) - cmdPos + 1;
+  for i := Low(OPERS) to high(OPERS) do begin
+    if (not OPERS[i].Uni) or (OPERS[i].Code < $1C) or (OPERS[i].Code > $1E) then begin
+      continue;
+    end;
+    tn := OPERS[i].Name;
+    tl := length(tn);
+    if (tl > 0) and (tl <= cl) then begin
+      cn := Copy(line, cmdPos, tl);
+      if tn = cn then begin
+        Result := i;
+        break;
+      end;
+    end;
+  end;
+end;
+
+function findBinaryOper(const line: string; const cmdPos: integer): integer;
+var
+  i: integer;
+  tl, cl: integer;
+  tn, cn: string;
+begin
+  Result := -1;
+  cl := Length(line) - cmdPos + 1;
+  for i := Low(OPERS) to high(OPERS) do begin
+    if OPERS[i].Uni or (OPERS[i].Name = '') then begin
+      continue;
+    end;
+    tn := OPERS[i].Name;
+    tl := length(tn);
+    if (tl > 0) and (tl <= cl) then begin
       cn := Copy(line, cmdPos, tl);
       if tn = cn then begin
         Result := i;
@@ -1174,6 +1248,7 @@ begin
     if (Result <> '') and (Result[1] <> ';') then begin
       break;
     end;
+    Result := '';
   end;
 end;
 
@@ -1307,7 +1382,12 @@ begin
       n := n shl 4;
       Inc(len);
       if c >= 'A' then begin
-        n := n + Ord(c) - Ord('A') + 10;
+        if c >= 'a' then begin
+          n := n + Ord(c) - Ord('a') + 10;
+        end
+        else begin
+          n := n + Ord(c) - Ord('A') + 10;
+        end;
       end
       else begin
         n := n + Ord(c) - Ord('0');
@@ -1321,29 +1401,28 @@ begin
     Result := R_SYNTAXERROR;
   end
   else begin
-    pushByte(ctx, $14);
+    pushByte(ctx, $15);
     pushDWord(ctx, n);
     Inc(outLen, 5);
+    Result := R_OK;
   end;
 end;
 
 function encodeINTConst(var ctx: RBasicContext; const line: string; var pos, outLen: integer): integer;
 var
-  n: cardinal;
-  v, len: integer;
+  n, raw: cardinal;
+  len: integer;
   c: char;
   neg: boolean;
 begin
-  Result := R_OK;
+  Result := R_SYNTAXERROR;
   n := 0;
   len := 0;
+  neg := False;
   c := peekChar(line, pos);
   if c = '-' then begin
     neg := True;
     Inc(pos);
-  end
-  else begin
-    neg := False;
   end;
   repeat
     c := peekChar(line, pos);
@@ -1358,18 +1437,24 @@ begin
   until n > $80000000;
   if (len = 0) or (n > $80000000) or ((n > $7FFFFFFF) and not neg) then begin
     Result := R_SYNTAXERROR;
+    exit;
+  end;
+  // A number followed by '.' or 'E' is a floating point constant.
+  c := peekChar(line, pos);
+  if (c = '.') or (c = 'E') then begin
+    Result := R_SYNTAXERROR;
+    exit;
+  end;
+  pushByte(ctx, $14);
+  if neg then begin
+    raw := (0 - n) and $FFFFFFFF;
   end
   else begin
-    pushByte(ctx, $15);
-    if neg then begin
-      v := -n;
-    end
-    else begin
-      v := n;
-    end;
-    pushDWord(ctx, v);
-    Inc(outLen, 5);
+    raw := n;
   end;
+  pushDWord(ctx, integer(raw));
+  Inc(outLen, 5);
+  Result := R_OK;
 end;
 
 function encodeFPTConst(var ctx: RBasicContext; const line: string; var pos, outLen: integer): integer;
@@ -1415,7 +1500,7 @@ begin
     if TryStrToFloat(s, v) then begin
       if single2DAIFPT(v, dv) then begin
         Result := R_OK;
-        pushByte(ctx, $0);
+        pushByte(ctx, $10);
         pushDWord(ctx, dv.i);
         Inc(outLen, 5);
       end;
@@ -1429,82 +1514,117 @@ var
   oldPos: integer;
 begin
   c := peekCharNoSpace(line, pos);
-  if CharInSet(c, ['#']) then begin // INT in hex format
-    typ := 1;
+  if c = '#' then begin // INT in hex format
     Result := encodeHEXConst(ctx, line, pos, outLen);
-  end
-  else begin
-    oldPos := pos;
-    Result := R_SYNTAXERROR;
-    // Try INT
-    if (reqType = 1) then begin
-      Result := encodeINTConst(ctx, line, pos, outlen);
+    if Result = R_OK then begin
       typ := 1;
     end;
-    if (Result = R_SYNTAXERROR) then begin   // Try FPT
-      pos := oldPos;
-      typ := 0;
-      Result := encodeFPTConst(ctx, line, pos, outlen);
-    end;
+    exit;
   end;
+  oldPos := pos;
+  if (reqType = 1) then begin
+    Result := encodeINTConst(ctx, line, pos, outLen);
+    if (Result = R_OK) then begin
+      typ := 1;
+      exit;
+    end;
+    if (Result <> R_SYNTAXERROR) then begin
+      exit;
+    end;
+    pos := oldPos;
+  end;
+  typ := 0;
+  Result := encodeFPTConst(ctx, line, pos, outLen);
 end;
 
-function encodeStringConst(var ctx: RBasicContext; const line: string; var pos, outLen: integer; const quoted, storeLen: boolean; const eos: char): integer;
+function encodeStringConst(var ctx: RBasicContext; const line: string; var pos, outLen: integer; const quoted, withToken: boolean; const eos: char): integer;
 var
   token: integer;
-  p, len, i: integer;
+  start, len, i: integer;
   c: char;
 begin
+  Result := R_SYNTAXERROR;
   if quoted then begin
     token := $18;
     Result := encodeCheck(line, pos, '"');
     if (Result <> R_OK) then begin
       exit;
     end;
+    start := pos;
+    while True do begin
+      c := peekChar(line, pos);
+      if (c = '"') or (c = #0) then begin
+        break;
+      end;
+      Inc(pos);
+    end;
+    if c <> '"' then begin
+      Result := R_SYNTAXERROR;
+      exit;
+    end;
+    len := pos - start;
+    Inc(pos); // closing quote
+  end
+  else if withToken then begin
+    // Unquoted string expression (normally terminated by ',' or end of line).
+    token := $19;
+    skipSpace(line, pos);
+    start := pos;
+    while True do begin
+      c := peekChar(line, pos);
+      if (c = #0) or ((eos <> #0) and (c = eos)) then begin
+        break;
+      end;
+      Inc(pos);
+    end;
+    len := pos - start;
   end
   else begin
-    token := $19;
-  end;
-  Result := R_SYNTAXERROR;
-  p := pos;
-  len := -1;
-  repeat
-    c := peekChar(line, pos);
-    if c = eos then begin
-      c := #0;
-      len := pos - p;
+    // DATA, REM and '***': everything up to the end of line.
+    token := 0;
+    skipSpace(line, pos);
+    start := pos;
+    while peekChar(line, pos) <> #0 do begin
+      Inc(pos);
     end;
-    Inc(pos);
-  until c = #0;
-  if (len >= 0) and (len < 256) then begin
+    len := pos - start;
+  end;
+  if (len < 0) or (len > 255) then begin
+    Result := R_OUTOFRANGE;
+    exit;
+  end;
+  if withToken then begin
     pushByte(ctx, token);
-    if (storeLen) then begin
-      pushByte(ctx, len);
-      Inc(outLen, 1);
-    end;
-    for i := 0 to len do begin
-      pushByte(ctx, Ord(line[p + i]));
-    end;
-    Inc(outLen, len + 1);
+    Inc(outLen);
   end;
-
+  pushByte(ctx, len);
+  Inc(outLen);
+  for i := 0 to len - 1 do begin
+    pushByte(ctx, Ord(line[start + i]));
+    Inc(outLen);
+  end;
+  Result := R_OK;
 end;
 
 function encodeINTExpr(var ctx: RBasicContext; const line: string; var pos, outLen: integer): integer;
 var
-  codePos, typ: integer;
+  codePos, typ, oldReq: integer;
 begin
   codePos := ctx.codeLen;
-  typ := 1;
+  oldReq := ctx.reqType;
+  ctx.reqType := 1;
+  typ := 0;
   Result := encodeExpr(ctx, line, pos, outLen, typ);
+  ctx.reqType := oldReq;
   if (Result <> R_OK) then begin
     exit;
   end;
-  if (typ = $01) then begin
+  if (typ = 1) then begin
     exit;
   end;
-  if (typ = $00) then begin
+  if (typ = 0) then begin
     InsertByte(ctx, codePos, $9F); // FPT->INT
+    Inc(outLen);
   end
   else begin
     Result := R_TYPEMISMATCH;
@@ -1513,19 +1633,23 @@ end;
 
 function encodeFPTExpr(var ctx: RBasicContext; const line: string; var pos, outLen: integer): integer;
 var
-  codePos, typ: integer;
+  codePos, typ, oldReq: integer;
 begin
   codePos := ctx.codeLen;
+  oldReq := ctx.reqType;
+  ctx.reqType := 0;
   typ := 0;
   Result := encodeExpr(ctx, line, pos, outLen, typ);
+  ctx.reqType := oldReq;
   if (Result <> R_OK) then begin
     exit;
   end;
-  if (typ = $00) then begin
+  if (typ = 0) then begin
     exit;
   end;
-  if (typ = $01) then begin
+  if (typ = 1) then begin
     InsertByte(ctx, codePos, $BF); // INT->FPT
+    Inc(outLen);
   end
   else begin
     Result := R_TYPEMISMATCH;
@@ -1534,22 +1658,42 @@ end;
 
 function encodeSTRExpr(var ctx: RBasicContext; const line: string; var pos, outLen: integer): integer;
 var
-  typ: integer;
+  typ, oldReq: integer;
 begin
-  typ := 2;
+  oldReq := ctx.reqType;
+  ctx.reqType := 0;
+  typ := 0;
   Result := encodeExpr(ctx, line, pos, outLen, typ);
-  if (Result = R_OK) and (typ <> $02) then begin
+  ctx.reqType := oldReq;
+  if (Result = R_OK) and (typ <> 2) then begin
     Result := R_TYPEMISMATCH;
   end;
 end;
 
 function encodeBOOLExpr(var ctx: RBasicContext; const line: string; var pos, outLen: integer): integer;
 var
-  typ: integer;
+  typ, oldReq: integer;
 begin
-  typ := 3;
+  oldReq := ctx.reqType;
+  ctx.reqType := 0;
+  typ := 0;
   Result := encodeExpr(ctx, line, pos, outLen, typ);
-  if (Result = R_OK) and (typ <> $03) then begin
+  ctx.reqType := oldReq;
+  if (Result = R_OK) and (typ <> 3) then begin
+    Result := R_TYPEMISMATCH;
+  end;
+end;
+
+function encodeNotBoolExprTyp(var ctx: RBasicContext; const line: string; var pos, outLen: integer; out typ: integer): integer;
+var
+  oldReq: integer;
+begin
+  oldReq := ctx.reqType;
+  ctx.reqType := 0;
+  typ := 0;
+  Result := encodeExpr(ctx, line, pos, outLen, typ);
+  ctx.reqType := oldReq;
+  if (Result = R_OK) and (typ = 3) then begin
     Result := R_TYPEMISMATCH;
   end;
 end;
@@ -1558,53 +1702,93 @@ function encodeNotBoolExpr(var ctx: RBasicContext; const line: string; var pos, 
 var
   typ: integer;
 begin
-  typ := 1;
-  Result := encodeExpr(ctx, line, pos, outLen, typ);
-  if (Result = R_OK) and ((typ = $02) or (typ = $03)) then begin
-    Result := R_TYPEMISMATCH;
+  Result := encodeNotBoolExprTyp(ctx, line, pos, outLen, typ);
+end;
+
+function insertConversion(var ctx: RBasicContext; const atPos, conv: integer; var outLen: integer): integer;
+begin
+  Result := R_OK;
+  case conv of
+    0: begin
+    end;
+    1: begin
+      InsertByte(ctx, atPos, $9F); // FPT->INT
+      Inc(outLen);
+    end;
+    2: begin
+      InsertByte(ctx, atPos, $BF); // INT->FPT
+      Inc(outLen);
+    end;
+    else begin
+      Result := R_TYPEMISMATCH;
+    end;
   end;
 end;
 
 function encodeArguments(var ctx: RBasicContext; const line: string; var pos, outLen: integer): integer;
 var
-  numArg: integer;
-  numArgPtr: integer;
+  numArg, numArgPtr, typePtr, argTyp: integer;
   c: char;
 begin
-  Result := R_OK;
+  Result := encodeCheck(line, pos, '(');
+  if Result <> R_OK then begin
+    exit;
+  end;
   numArg := 0;
   numArgPtr := pushByte(ctx, 0);
+  Inc(outLen);
+  c := peekCharNoSpace(line, pos);
+  if c = ')' then begin
+    Inc(pos);
+    ctx.code[numArgPtr] := 0;
+    exit;
+  end;
   repeat
-    Inc(numArg);
-    encodeNotBoolExpr(ctx, line, pos, outLen);
-    c := peekCharNoSpace(line, pos);
-    if not CharInSet(c, [',', ')']) then begin
-      Result := R_SYNTAXERROR;
+    if numArg >= 255 then begin
+      Result := R_OUTOFRANGE;
       exit;
     end;
-  until c = ')';
+    typePtr := pushByte(ctx, 0);
+    Inc(outLen);
+    Result := encodeNotBoolExprTyp(ctx, line, pos, outLen, argTyp);
+    if Result <> R_OK then begin
+      exit;
+    end;
+    ctx.code[typePtr] := (argTyp and $0F) shl 4;
+    Inc(numArg);
+    c := peekCharNoSpace(line, pos);
+    if c = ',' then begin
+      Inc(pos);
+      continue;
+    end;
+    if c = ')' then begin
+      Inc(pos);
+      break;
+    end;
+    Result := R_SYNTAXERROR;
+    exit;
+  until False;
   ctx.code[numArgPtr] := numArg;
+  Result := R_OK;
 end;
 
 function encodeVarRef(var ctx: RBasicContext; const line: string; var pos, outLen: integer; ArrRef: boolean; out vt: integer): integer;
 var
   c: char;
   vn: string;
-  varRefPtr: integer;
+  varRefPtr, baseTyp, arrTyp, off: integer;
   varRef: PVariableRef;
 begin
+  Result := R_SYNTAXERROR;
   c := peekCharNoSpace(line, pos);
   if (not IsUpperAlpha(c)) then begin
-    Result := R_SYNTAXERROR;
     exit;
   end;
-  vt := IMP[c]; // Default type
-  if (findBasicToken(line, pos) > 0) then begin // BASIC commands not allowed as VAR name
-    Result := R_SYNTAXERROR;
+  baseTyp := IMP[c]; // Default type
+  if (findBasicToken(line, pos) >= 0) then begin // BASIC commands not allowed as VAR name
     exit;
   end;
-  if (findBasicFunction(line, pos) > 0) then begin // BASIC functions not allowed as VAR name
-    Result := R_SYNTAXERROR;
+  if (findBasicFunction(line, pos) >= 0) then begin // BASIC functions not allowed as VAR name
     exit;
   end;
   vn := getVariableName(line, pos);
@@ -1614,37 +1798,50 @@ begin
   c := peekChar(line, pos);
   case c of
     '!': begin
-      vt := 0;
+      baseTyp := 0;
       Inc(pos);
     end;
     '%': begin
-      vt := 1;
+      baseTyp := 1;
       Inc(pos);
     end;
     '$': begin
-      vt := 2;
+      baseTyp := 2;
       Inc(pos);
     end;
     else begin
-      Result := R_SYNTAXERROR;
+      // No explicit type marker: use the implicit type of the first letter.
     end;
   end;
   varRefPtr := pushWord(ctx, 0);
   Inc(outLen, 2);
-  if (ArrRef) then begin
-    vt := vt or $4;
+  arrTyp := baseTyp;
+  if ArrRef then begin
+    arrTyp := arrTyp or $4;
   end
   else begin
-    c := peekChar(line, pos);
-    if (c = '(') then begin
+    c := peekCharNoSpace(line, pos);
+    if c = '(' then begin
       Result := encodeArguments(ctx, line, pos, outLen);
+      if Result <> R_OK then begin
+        exit;
+      end;
+      arrTyp := arrTyp or $4;
     end;
   end;
-  varRef := findSymbolByName(ctx, vn, vt);
-  with ctx do begin
-    code[varRefPtr + 0] := (varRef^.offset shr 8) and $FF;
-    code[varRefPtr + 1] := varRef^.offset and $FF;
+  varRef := findSymbolByName(ctx, vn, arrTyp);
+  if varRef = nil then begin
+    Result := R_OUTOFRANGE;
+    exit;
   end;
+  off := varRef^.offset;
+  if off > $3FFF then begin
+    Result := R_OUTOFRANGE;
+    exit;
+  end;
+  ctx.code[varRefPtr + 0] := $40 or ((off shr 8) and $3F);
+  ctx.code[varRefPtr + 1] := off and $FF;
+  vt := arrTyp and $03;
   Result := R_OK;
 end;
 
@@ -1655,7 +1852,6 @@ begin
   Result := encodeVarRef(ctx, line, pos, outLen, ArrRef, typ);
 end;
 
-
 function encodeFunction(var ctx: RBasicContext; const line: string; var pos, outLen: integer; var typ: integer; funcID: integer): integer;
 var
   i: integer;
@@ -1663,6 +1859,7 @@ begin
   Result := R_OK;
   pushByte(ctx, $20);
   pushByte(ctx, funcID);
+  Inc(outLen, 2);
   with FUNCS[funcID] do begin
     Inc(pos, Length(Name));
     typ := retType;
@@ -1685,8 +1882,14 @@ begin
           Result := encodeSTRExpr(ctx, line, pos, outLen);
         end;
         3: begin
-          Result := encodeBOOLExpr(ctx, line, pos, outLen);
+          Result := encodeVarRef(ctx, line, pos, outLen, False);
         end;
+        else begin
+          Result := R_SYNTAXERROR;
+        end;
+      end;
+      if Result <> R_OK then begin
+        exit;
       end;
       if i <> high(args) then begin
         Result := encodeCheck(line, pos, ',');
@@ -1702,28 +1905,111 @@ begin
   end;
 end;
 
-function encodeTerm2(var ctx: RBasicContext; const line: string; var pos, outLen: integer; prio: integer; var typ: integer): integer;
+const
+  // Binary operator type table from the DAI firmware manual.
+  // Index order: FPT/FPT, INT/INT, STR/STR, BOOL/BOOL, INT/FPT, FPT/INT.
+  BINARY_TYPE_TABLE: array[0..5, 0..5] of byte = (
+    ($00, $50, $A0, $FF, $08, $02), // +
+    ($00, $50, $FF, $FF, $08, $02), // -, /, *
+    ($00, $0A, $FF, $FF, $08, $02), // ^
+    ($55, $50, $FF, $FF, $51, $54), // IAND, IOR, IXOR, MOD, SHL, SHR
+    ($30, $70, $B0, $FF, $38, $32), // comparisons
+    ($FF, $FF, $FF, $F0, $FF, $FF)  // AND, OR
+    );
+
+function binaryOpGroup(opcode: integer): integer;
+begin
+  case opcode of
+    0: begin
+      Result := 0;
+    end;
+    1, 2, 3: begin
+      Result := 1;
+    end;
+    4: begin
+      Result := 2;
+    end;
+    $09, $0A, $0C, $0D, $0E, $0F: begin
+      Result := 3;
+    end;
+    $10, $11, $12, $13, $14, $15: begin
+      Result := 4;
+    end;
+    $18, $19: begin
+      Result := 5;
+    end;
+    else begin
+      Result := -1;
+    end;
+  end;
+end;
+
+function getBinaryOpInfo(opcode, leftTyp, rightTyp: integer; out resultTyp, computeTyp, convLeft, convRight: integer): boolean;
+var
+  grp, idx: integer;
+  entry: byte;
+begin
+  Result := False;
+  grp := binaryOpGroup(opcode);
+  if grp < 0 then begin
+    exit;
+  end;
+  if (leftTyp = 0) and (rightTyp = 0) then begin
+    idx := 0;
+  end
+  else if (leftTyp = 1) and (rightTyp = 1) then begin
+    idx := 1;
+  end
+  else if (leftTyp = 2) and (rightTyp = 2) then begin
+    idx := 2;
+  end
+  else if (leftTyp = 3) and (rightTyp = 3) then begin
+    idx := 3;
+  end
+  else if (leftTyp = 1) and (rightTyp = 0) then begin
+    idx := 4;
+  end
+  else if (leftTyp = 0) and (rightTyp = 1) then begin
+    idx := 5;
+  end
+  else begin
+    exit;
+  end;
+  entry := BINARY_TYPE_TABLE[grp, idx];
+  if entry = $FF then begin
+    exit;
+  end;
+  resultTyp := (entry shr 4) and $03;
+  computeTyp := (entry shr 6) and $03;
+  convLeft := (entry shr 2) and $03;
+  convRight := entry and $03;
+  Result := True;
+end;
+
+function encodePrimary(var ctx: RBasicContext; const line: string; var pos, outLen: integer; var typ: integer): integer;
 var
   c: char;
   t: integer;
 begin
+  Result := R_SYNTAXERROR;
   c := peekCharNoSpace(line, pos);
   case c of
     '"': begin
       typ := 2;
-      encodeStringConst(ctx, line, pos, outLen, True, False, '"');
+      Result := encodeStringConst(ctx, line, pos, outLen, True, True, '"');
     end;
     '(': begin
+      Result := encodeCheck(line, pos, '(');
+      if Result <> R_OK then begin
+        exit;
+      end;
       pushByte(ctx, $9A);
       Inc(outLen);
-      Result := encodeTerm(ctx, line, pos, outLen, 0, typ);
-      if (Result = R_OK) then begin
-        Result := encodeCheck(line, pos, ')');
+      Result := encodeExpr(ctx, line, pos, outLen, typ);
+      if Result <> R_OK then begin
+        exit;
       end;
-    end;
-    '-': begin
-      Result := R_SYNTAXERROR;
-      exit;
+      Result := encodeCheck(line, pos, ')');
     end;
     'A'..'Z': begin
       t := findBasicFunction(line, pos);
@@ -1731,65 +2017,135 @@ begin
         Result := encodeFunction(ctx, line, pos, outLen, typ, t);
       end
       else begin
-        Result := encodeVarRef(ctx, line, pos, outLen, False);
+        Result := encodeVarRef(ctx, line, pos, outLen, False, typ);
       end;
     end;
+    '0'..'9', '#', '.': begin
+      Result := encodeNumber(ctx, line, pos, outLen, ctx.reqType, typ);
+    end;
     else begin
-      Result := encodeNumber(ctx, line, pos, outLen, typ, typ);
+      Result := R_SYNTAXERROR;
     end;
   end;
+end;
+
+function encodeUnary(var ctx: RBasicContext; const line: string; var pos, outLen: integer; var typ: integer): integer;
+var
+  t, opCode, opStart, operandTyp, opByte: integer;
+  op: POperator;
+begin
+  skipSpace(line, pos);
+  t := findUnaryOper(line, pos);
+  if t < 0 then begin
+    Result := encodePrimary(ctx, line, pos, outLen, typ);
+    exit;
+  end;
+  op := @OPERS[t];
+  opCode := op^.Code;
+  opStart := ctx.codeLen;
+  Inc(pos, Length(op^.Name));
+  Result := encodeUnary(ctx, line, pos, outLen, operandTyp);
+  if Result <> R_OK then begin
+    exit;
+  end;
+  case opCode of
+    $1C, $1D: begin // unary + / -
+      if (operandTyp <> 0) and (operandTyp <> 1) then begin
+        Result := R_TYPEMISMATCH;
+        exit;
+      end;
+      typ := operandTyp;
+      if operandTyp = 0 then begin
+        opByte := $80 or opCode;       // FPT
+      end
+      else begin
+        opByte := $A0 or opCode;       // INT
+      end;
+    end;
+    $1E: begin // INOT
+      if operandTyp <> 1 then begin
+        Result := R_TYPEMISMATCH;
+        exit;
+      end;
+      typ := 1;
+      opByte := $BE;
+    end;
+    else begin
+      Result := R_SYNTAXERROR;
+      exit;
+    end;
+  end;
+  InsertByte(ctx, opStart, opByte);
+  Inc(outLen);
+  Result := R_OK;
 end;
 
 function encodeTerm(var ctx: RBasicContext; const line: string; var pos, outLen: integer; prio: integer; var typ: integer): integer;
 var
   t, p: integer;
   op: POperator;
-  msk: integer;
+  startPos, rightStart, leftTyp, rightTyp, resTyp, computeTyp, convLeft, convRight, opByte: integer;
 begin
-  Result := R_OK;
-  skipSpace(line, pos);
-  t := findBasicOper(line, pos, True);
-  if (t >= 0) then begin
+  startPos := ctx.codeLen;
+  Result := encodeUnary(ctx, line, pos, outLen, typ);
+  if Result <> R_OK then begin
+    exit;
+  end;
+  while True do begin
+    skipSpace(line, pos);
+    t := findBinaryOper(line, pos);
+    if t < 0 then begin
+      break;
+    end;
     op := @OPERS[t];
-    if (op^.Code < $1C) or (op^.Code > $1E) then begin
-      Result := R_SYNTAXERROR;
+    p := op^.Pri;
+    if p < prio then begin
+      break;
+    end;
+    Inc(pos, Length(op^.Name));
+    leftTyp := typ;
+    rightStart := ctx.codeLen;
+    Result := encodeTerm(ctx, line, pos, outLen, p + 1, rightTyp);
+    if Result <> R_OK then begin
       exit;
     end;
-    msk := 0;
-    if (op^.Code <> $1E) and (typ = 0) then begin
-      msk := $80;
-    end;
-    if (op^.Code <> $1E) and (typ = 1) then begin
-      msk := $A0;
-    end;
-    if (op^.Code = $1E) and (typ = 1) then begin
-      msk := $80;
-    end;
-    if (msk = 0) then begin
+    if not getBinaryOpInfo(op^.Code, leftTyp, rightTyp, resTyp, computeTyp, convLeft, convRight) then begin
       Result := R_TYPEMISMATCH;
       exit;
     end;
-    pushByte(ctx, op^.code or msk);
-    encodeTerm2(ctx, line, pos, outLen, prio, typ);
-  end
-  else begin
-    // Encode 1st operand
-    encodeTerm2(ctx, line, pos, outLen, prio, typ);
-    t := findBasicOper(line, pos, False);
-    if (t >= 0) then begin
-      inc(pos, length(OPERS[t].Name));
-      p := OPERS[t].Pri;
-      if p <= prio then begin
+    if convLeft <> 0 then begin
+      Result := insertConversion(ctx, startPos, convLeft, outLen);
+      if Result <> R_OK then begin
         exit;
       end;
-      encodeTerm2(ctx, line, pos, outLen, p, typ);
+      Inc(rightStart); // the left conversion byte was inserted before the right subtree
     end;
+    if convRight <> 0 then begin
+      Result := insertConversion(ctx, rightStart, convRight, outLen);
+      if Result <> R_OK then begin
+        exit;
+      end;
+    end;
+    opByte := $80 or (computeTyp shl 5) or (op^.Code and $1F);
+    InsertByte(ctx, startPos, opByte);
+    Inc(outLen);
+    typ := resTyp;
   end;
+  Result := R_OK;
 end;
 
 function encodeExpr(var ctx: RBasicContext; const line: string; var pos, outLen: integer; var typ: integer): integer;
 begin
   Result := encodeTerm(ctx, line, pos, outLen, 0, typ);
+end;
+
+procedure consumeOptionalComma(const line: string; var pos: integer);
+begin
+  skipSpace(line, pos);
+  if peekChar(line, pos) = ',' then begin
+    Inc(pos);
+    skipSpace(line, pos);
+  end;
 end;
 
 function encoderInt(var ctx: RBasicContext; const line: string; var pos, outLen: integer): integer;
@@ -1813,19 +2169,33 @@ begin
   end;
 end;
 
-function encoderIntInt_Int_(var ctx: RBasicContext; const line: string; var pos, outLen: integer): integer;
+function encoderIntListFF(var ctx: RBasicContext; const line: string; var pos, outLen: integer; minCount: integer): integer;
 var
+  n: integer;
   c: char;
 begin
-  Result := encoderIntInt(ctx, line, pos, outLen);
-  if Result <> R_OK then begin
+  Result := R_OK;
+  n := 0;
+  repeat
+    if n > 0 then begin
+      consumeOptionalComma(line, pos);
+    end;
+    Result := encoderInt(ctx, line, pos, outLen);
+    if Result <> R_OK then begin
+      exit;
+    end;
+    Inc(n);
+    c := peekCharNoSpace(line, pos);
+    if IsCmdSep(c) then begin
+      break;
+    end;
+  until n >= 255;
+  if n < minCount then begin
+    Result := R_SYNTAXERROR;
     exit;
   end;
-  c := peekCharNoSpace(line, pos);
-  if c = ',' then begin
-    Inc(pos);
-    Result := encodeINTExpr(ctx, line, pos, outLen);
-  end;
+  pushByte(ctx, $FF);
+  Inc(outLen);
 end;
 
 function encoderInts(var ctx: RBasicContext; const line: string; var pos, outLen: integer; n: integer): integer;
@@ -1833,6 +2203,9 @@ var
   i: integer;
 begin
   for i := 1 to n do begin
+    if i > 1 then begin
+      consumeOptionalComma(line, pos);
+    end;
     Result := encoderInt(ctx, line, pos, outLen);
     if (Result <> R_OK) then begin
       exit;
@@ -1854,13 +2227,19 @@ var
   c: char;
 begin
   n := 0;
-  lenPtr := ctx.codeLen;
+  lenPtr := pushByte(ctx, 0);
+  Inc(outLen);
   repeat
-    Inc(n);
+    if n >= 255 then begin
+      Result := R_OUTOFRANGE;
+      exit;
+    end;
     Result := encodeLineNR(ctx, line, pos);
     if (Result <> R_OK) then begin
       exit;
     end;
+    Inc(n);
+    Inc(outLen, 2);
     c := peekCharNoSpace(line, pos);
     if (IsCmdSep(c)) then begin
       break;
@@ -1869,7 +2248,8 @@ begin
       Result := R_SYNTAXERROR;
       exit;
     end;
-  until n >= 255;
+    Inc(pos); // consume ','
+  until False;
   ctx.code[lenPtr] := n;
 end;
 
@@ -1896,9 +2276,10 @@ begin
     Result := encodeSTRExpr(ctx, line, pos, outLen);
   end
   else begin // Default name is ""
-    Inc(outLen, 2);
     pushByte(ctx, $19);
     pushByte(ctx, 0);
+    Inc(outLen, 2);
+    Result := R_OK;
   end;
 end;
 
@@ -1908,6 +2289,7 @@ begin
   if (Result <> R_OK) then begin
     exit;
   end;
+  consumeOptionalComma(line, pos);
   Result := encoderLDSV(ctx, line, pos, outLen);
 end;
 
@@ -1919,17 +2301,17 @@ begin
   m := findToken(['TIME', 'MEM'], line, pos);
   case m of
     -1: begin
-      Result := encoderIntInt_Int_(ctx, line, pos, outLen);
+      Result := encoderIntListFF(ctx, line, pos, outLen, 2);
     end;
     0: begin // TIME
       Inc(pos, 4);
       changeToken(ctx, $92);
-      Result := encoderIntInt_Int_(ctx, line, pos, outLen);
+      Result := encoderInt(ctx, line, pos, outLen);
     end;
     1: begin // MEM
       Inc(pos, 3);
       changeToken(ctx, $91);
-      Result := encodeINTExpr(ctx, line, pos, outLen);
+      Result := encoderIntListFF(ctx, line, pos, outLen, 2);
     end;
   end;
 end;
@@ -1940,13 +2322,20 @@ var
   c: char;
 begin
   Result := R_OK;
-  tkPtr := ctx.codeLen;
+  if ctx.codeLen = 0 then begin
+    Result := R_SYNTAXERROR;
+    exit;
+  end;
+  tkPtr := ctx.codeLen - 1;
   c := peekCharNoSpace(line, pos);
   if (IsCmdSep(c)) then begin
     exit;
   end;
   ctx.code[tkPtr] := $94;// LIST -> LIST lineNR
-  encoderLNR(ctx, line, pos, outLen);
+  Result := encoderLNR(ctx, line, pos, outLen);
+  if Result <> R_OK then begin
+    exit;
+  end;
   c := peekCharNoSpace(line, pos);
   if (IsCmdSep(c)) then begin
     exit;
@@ -1955,8 +2344,9 @@ begin
     Result := R_SYNTAXERROR;
     exit;
   end;
+  Inc(pos); // consume '-'
   ctx.code[tkPtr] := $95;// LIST -> LIST lineNR-lineNR
-  encoderLNR(ctx, line, pos, outLen);
+  Result := encoderLNR(ctx, line, pos, outLen);
 end;
 
 function encoderOFF(var ctx: RBasicContext; const line: string; var pos, outLen: integer): boolean;
@@ -1974,14 +2364,20 @@ var
   c: char;
 begin
   Result := encoderInt(ctx, line, pos, outLen);
-  c := peekCharNoSpace(line, pos);
-  if (IsCmdSep(c)) then begin
-    pushByte(ctx, $FF);
-    Inc(outLen);
-  end
-  else begin
-    Result := encodeVarRef(ctx, line, pos, outLen, False);
+  if Result <> R_OK then begin
+    exit;
   end;
+  consumeOptionalComma(line, pos);
+  c := peekCharNoSpace(line, pos);
+  if not IsCmdSep(c) then begin
+    Result := encodeVarRef(ctx, line, pos, outLen, False);
+    if Result <> R_OK then begin
+      exit;
+    end;
+  end;
+  pushByte(ctx, $FF);
+  Inc(outLen);
+  Result := R_OK;
 end;
 
 function encoderREM(var ctx: RBasicContext; const line: string; var pos, outLen: integer): integer;
@@ -1990,16 +2386,28 @@ begin
 end;
 
 function encoderSOUND(var ctx: RBasicContext; const line: string; var pos, outLen: integer): integer;
+var
+  i: integer;
 begin
   Result := R_OK;
   if (encoderOFF(ctx, line, pos, outLen)) then begin
     exit;
   end;
   Result := encoderInt(ctx, line, pos, outLen); // Channel NR
+  if Result <> R_OK then begin
+    exit;
+  end;
+  consumeOptionalComma(line, pos);
   if (encoderOFF(ctx, line, pos, outLen)) then begin
     exit;
   end;
-  Result := encoderInts(ctx, line, pos, outLen, 4); // Envelope Volume TG Freq
+  for i := 1 to 4 do begin // Envelope Volume TG Freq
+    consumeOptionalComma(line, pos);
+    Result := encoderInt(ctx, line, pos, outLen);
+    if Result <> R_OK then begin
+      exit;
+    end;
+  end;
 end;
 
 function encoderNOISE(var ctx: RBasicContext; const line: string; var pos, outLen: integer): integer;
@@ -2012,7 +2420,6 @@ begin
 end;
 
 function encoderENVELOPE(var ctx: RBasicContext; const line: string; var pos, outLen: integer): integer;
-
 var
   lenPtr, n: integer;
   c: char;
@@ -2022,7 +2429,9 @@ begin
     exit;
   end;
   lenPtr := pushByte(ctx, 0);
+  Inc(outLen);
   n := 0;
+  consumeOptionalComma(line, pos);
   repeat
     Result := encoderInt(ctx, line, pos, outLen);  // V
     if (Result <> R_OK) then begin
@@ -2030,12 +2439,8 @@ begin
     end;
     c := peekCharNoSpace(line, pos);
     if (IsCmdSep(c)) then begin
-      if (n > 0) then begin
-        pushByte(ctx, $FF);
-        Inc(outLen);
-      end;
-      ctx.code[lenPtr] := n;
-      exit;
+      // Final single <V>; no FF marker is needed.
+      break;
     end;
     Result := encodeCheck(line, pos, ',');
     if (Result <> R_OK) then begin
@@ -2045,18 +2450,24 @@ begin
     if (Result <> R_OK) then begin
       exit;
     end;
+    if n >= 255 then begin
+      Result := R_OUTOFRANGE;
+      exit;
+    end;
+    Result := encodeCheck(line, pos, ';');
+    if (Result <> R_OK) then begin
+      exit;
+    end;
+    Inc(n);
     c := peekCharNoSpace(line, pos);
-    if c = ';' then begin
-      Inc(pos);
-      c := peekCharNoSpace(line, pos);
-      if (IsCmdSep(c)) then begin
-        pushByte(ctx, $FF);
-        Inc(outLen);
-        exit;
-      end;
-      Inc(n);
+    if (IsCmdSep(c)) then begin
+      pushByte(ctx, $FF);
+      Inc(outLen);
+      break;
     end;
   until False;
+  ctx.code[lenPtr] := n;
+  Result := R_OK;
 end;
 
 function encoderMODE(var ctx: RBasicContext; const line: string; var pos, outLen: integer): integer;
@@ -2081,6 +2492,7 @@ begin
     m := (Ord(c) - Ord('1')) * 2;
     c := peekCharNoSpace(line, pos);
     if c = 'A' then begin
+      Inc(pos); // consume 'A'
       m := m or 1;
     end;
   end;
@@ -2091,7 +2503,8 @@ end;
 function encoderDOT(var ctx: RBasicContext; const line: string; var pos, outLen: integer): integer;
 begin
   Result := encoderIntInt(ctx, line, pos, outLen);
-  if (Result = R_OK) then begin
+  if Result = R_OK then begin
+    consumeOptionalComma(line, pos);
     Result := encoderInt(ctx, line, pos, outLen);
   end;
 end;
@@ -2099,9 +2512,11 @@ end;
 function encoderDRAWFILL(var ctx: RBasicContext; const line: string; var pos, outLen: integer): integer;
 begin
   Result := encoderIntInt(ctx, line, pos, outLen);
-  if (Result = R_OK) then begin
+  if Result = R_OK then begin
+    consumeOptionalComma(line, pos);
     Result := encoderIntInt(ctx, line, pos, outLen);
-    if (Result = R_OK) then begin
+    if Result = R_OK then begin
+      consumeOptionalComma(line, pos);
       Result := encoderInt(ctx, line, pos, outLen);
     end;
   end;
@@ -2114,20 +2529,28 @@ end;
 
 function encoderDATA(var ctx: RBasicContext; const line: string; var pos, outLen: integer): integer;
 begin
-  Result := encodeStringConst(ctx, line, pos, outLen, False, False, ':');
+  Result := encodeStringConst(ctx, line, pos, outLen, False, False, #0);
 end;
 
 function encoderREAD(var ctx: RBasicContext; const line: string; var pos, outLen: integer): integer;
 var
-  lenPtr, n: integer;
+  lenPtr, n, vt: integer;
   c: char;
 begin
   Result := R_OK;
   lenPtr := pushByte(ctx, 0);
+  Inc(outLen);
   n := 0;
   repeat
+    if n >= 255 then begin
+      Result := R_OUTOFRANGE;
+      exit;
+    end;
+    Result := encodeVarRef(ctx, line, pos, outLen, False, vt);
+    if Result <> R_OK then begin
+      exit;
+    end;
     Inc(n);
-    encodeVarRef(ctx, line, pos, outLen, False);
     c := peekCharNoSpace(line, pos);
     if c = ',' then begin
       Inc(pos);
@@ -2135,7 +2558,7 @@ begin
     else begin
       break;
     end;
-  until n >= 255;
+  until False;
   ctx.code[lenPtr] := n;
 end;
 
@@ -2157,10 +2580,10 @@ begin
       Result := encodeINTExpr(ctx, line, pos, outLen);
     end;
     2: begin
-      Result := encodeStrExpr(ctx, line, pos, outLen);
+      Result := encodeSTRExpr(ctx, line, pos, outLen);
     end;
     else begin
-      Result := R_SYNTAXERROR;
+      Result := R_TYPEMISMATCH;
     end;
   end;
 end;
@@ -2172,13 +2595,13 @@ begin
   Result := encoderLET(ctx, line, pos, outLen, vt);
 end;
 
-
 function encoderINPUT(var ctx: RBasicContext; const line: string; var pos, outLen: integer): integer;
 var
   c: char;
 begin
   c := peekCharNoSpace(line, pos);
   if c = '"' then begin
+    changeToken(ctx, $A1); // INPUT with string prompt
     Result := encodeStrExpr(ctx, line, pos, outLen);
     if (Result <> R_OK) then begin
       exit;
@@ -2193,9 +2616,13 @@ end;
 
 function encoderIF(var ctx: RBasicContext; const line: string; var pos, outLen: integer): integer;
 var
-  cmdPtr, t: integer;
+  tokPtr, t, gapPos, stmtLen: integer;
 begin
-  cmdPtr := ctx.codeLen;
+  Result := R_SYNTAXERROR;
+  if ctx.codeLen = 0 then begin
+    exit;
+  end;
+  tokPtr := ctx.codeLen - 1; // token was emitted by encodeCommand
   Result := encodeBOOLExpr(ctx, line, pos, outLen);
   if (Result <> R_OK) then begin
     exit;
@@ -2206,17 +2633,31 @@ begin
     exit;
   end;
   Inc(pos, 4);
-  if t = 1 then begin
-    ctx.code[cmdPtr] := $A7;
+  if t = 1 then begin // IF <bool> GOTO <linenr>
+    ctx.code[tokPtr] := $A7;
     Result := encoderLNR(ctx, line, pos, outLen);
   end
-  else begin
-    Result := encoderLNR(ctx, line, pos, outLen);
-    if (Result = R_OK) then begin
-      ctx.code[cmdPtr] := $A8;
+  else begin // IF <bool> THEN ...
+    skipSpace(line, pos);
+    if IsNumber(peekChar(line, pos)) then begin
+      ctx.code[tokPtr] := $A8; // IF <bool> THEN <linenr>
+      Result := encoderLNR(ctx, line, pos, outLen);
     end
     else begin
+      // IF <bool> THEN <statement>: emit statement length byte first.
+      gapPos := pushByte(ctx, 0);
+      Inc(outLen);
       Result := encodeCommand(ctx, line, pos, outLen);
+      if Result <> R_OK then begin
+        exit;
+      end;
+      stmtLen := ctx.codeLen - gapPos - 1;
+      if stmtLen > 255 then begin
+        Result := R_OUTOFRANGE;
+        exit;
+      end;
+      ctx.code[gapPos] := stmtLen;
+      Result := R_OK;
     end;
   end;
 end;
@@ -2226,10 +2667,11 @@ var
   vt, t: integer;
 begin
   Result := encoderLET(ctx, line, pos, outLen, vt);
-  if (vt = 2) then begin
-    Result := R_TYPEMISMATCH;
+  if (Result <> R_OK) then begin
+    exit;
   end;
-  if Result <> R_OK then begin
+  if vt = 2 then begin
+    Result := R_TYPEMISMATCH;
     exit;
   end;
   t := findToken(['TO'], line, pos);
@@ -2256,12 +2698,15 @@ begin
     else begin
       Result := encodeINTExpr(ctx, line, pos, outLen);
     end;
+    if Result <> R_OK then begin
+      exit;
+    end;
+  end
+  else begin
+    pushByte(ctx, $FF);
+    Inc(outLen);
   end;
-  if Result <> R_OK then begin
-    exit;
-  end;
-  pushByte(ctx, $FF);
-  Inc(outLen);
+  Result := R_OK;
 end;
 
 function encoderNEXT(var ctx: RBasicContext; const line: string; var pos, outLen: integer): integer;
@@ -2276,6 +2721,9 @@ begin
   end;
   changeToken(ctx, $AC); // NEXT -> NEXT var
   Result := encodeVarRef(ctx, line, pos, outlen, False, vt);
+  if (Result <> R_OK) then begin
+    exit;
+  end;
   if vt = 2 then begin
     Result := R_TYPEMISMATCH;
   end;
@@ -2283,42 +2731,62 @@ end;
 
 function encoderON(var ctx: RBasicContext; const line: string; var pos, outLen: integer): integer;
 var
-  cmdPtr, t: integer;
+  tokPtr, t: integer;
 begin
-  cmdPtr := ctx.codeLen;
-  Result := encodeINTExpr(ctx, line, pos, outlen);
+  Result := R_SYNTAXERROR;
+  if ctx.codeLen = 0 then begin
+    exit;
+  end;
+  tokPtr := ctx.codeLen - 1;
+  Result := encoderInt(ctx, line, pos, outlen);
   if (Result <> R_OK) then begin
     exit;
   end;
+  consumeOptionalComma(line, pos);
   t := findToken(['GOTO', 'GOSUB'], line, pos);
   if t < 0 then begin
     Result := R_SYNTAXERROR;
     exit;
   end;
-  Inc(pos, 4);
-  if t = 1 then begin
-    ctx.code[cmdPtr] := $AF;
-    Inc(pos, 2);
+  if t = 0 then begin // GOTO
+    Inc(pos, 4);
+  end
+  else begin // GOSUB
+    Inc(pos, 5);
+    ctx.code[tokPtr] := $AF;
   end;
   Result := encoderLNRs(ctx, line, pos, outLen);
 end;
 
 function encoderPRINT(var ctx: RBasicContext; const line: string; var pos, outLen: integer): integer;
 var
-  lenPtr, n: integer;
+  lenPtr, n, typePtr, typ: integer;
   c: char;
 begin
   Result := R_OK;
   lenPtr := pushByte(ctx, 0);
+  Inc(outLen);
   n := 0;
+  c := peekCharNoSpace(line, pos);
+  if IsCmdSep(c) then begin
+    ctx.code[lenPtr] := 0;
+    exit;
+  end;
   repeat
+    if n >= 255 then begin
+      Result := R_OUTOFRANGE;
+      exit;
+    end;
     Inc(n);
-    Result := encodeNotBoolExpr(ctx, line, pos, outLen);
+    typePtr := pushByte(ctx, 0);
+    Inc(outLen);
+    Result := encodeNotBoolExprTyp(ctx, line, pos, outLen, typ);
     if (Result <> R_OK) then begin
       exit;
     end;
+    ctx.code[typePtr] := (typ and $0F) shl 4;
     c := peekCharNoSpace(line, pos);
-    if (IsCmdSep(c)) then begin
+    if IsCmdSep(c) then begin
       pushByte(ctx, $FF);
       Inc(outLen);
       break;
@@ -2327,14 +2795,14 @@ begin
       Result := R_SYNTAXERROR;
       exit;
     end;
+    Inc(pos);
     pushByte(ctx, Ord(c));
     Inc(outLen);
-    Inc(pos);
     c := peekCharNoSpace(line, pos);
-    if (IsCmdSep(c)) then begin
+    if IsCmdSep(c) then begin
       break;
     end;
-  until n >= 255;
+  until False;
   ctx.code[lenPtr] := n;
 end;
 
@@ -2362,6 +2830,9 @@ begin
   cmdPos := pos;
   token := findBasicToken(line, cmdPos);
   if token < 0 then begin
+    // Implicit LET / assignment token (#A5)
+    pushByte(ctx, $A5);
+    Inc(lineLen);
     Result := encoderLET(ctx, line, pos, lineLen);
   end
   else begin
@@ -2397,10 +2868,10 @@ begin
     $2: begin
       c := peekCharNoSpace(line, pos);
       if c = '"' then begin
-        Result := encodeStringConst(ctx, line, pos, outLen, True, False, '"');
+        Result := encodeStringConst(ctx, line, pos, outLen, True, True, '"');
       end
       else begin
-        Result := encodeStringConst(ctx, line, pos, outLen, False, False, ',');
+        Result := encodeStringConst(ctx, line, pos, outLen, False, True, ',');
       end;
     end;
   end;
@@ -2410,6 +2881,7 @@ function encodeLineNR(var ctx: RBasicContext; const line: string; var pos: integ
 var
   lineNR: integer;
 begin
+  skipSpace(line, pos);
   lineNR := getLineNR(line, pos);
   if (lineNR < 0) then begin
     Result := R_SYNTAXERROR;
@@ -2429,26 +2901,77 @@ var
   c: char;
 begin
   pos := 1;
+  lineLenPtr := pushByte(ctx, 0);
   Result := encodeLineNR(ctx, line, pos);
-  if (Result = R_OK) then begin
-    lineLenPtr := pushByte(ctx, 0);
-    lineLen := 0;
-    repeat
-      Result := encodeCommand(ctx, line, pos, lineLen);
-      if (Result <> R_OK) then begin
-        break;
-      end;
-      c := getCharNoSpace(line, pos);
-      if c = #0 then begin
-        break;
-      end;
-      if c <> ':' then begin
-        Result := R_SYNTAXERROR;
-        break;
-      end;
-    until False;
-    ctx.code[lineLenPtr] := lineLen;
+  if (Result <> R_OK) then begin
+    exit;
   end;
+  lineLen := 2; // line number bytes
+  repeat
+    Result := encodeCommand(ctx, line, pos, lineLen);
+    if (Result <> R_OK) then begin
+      exit;
+    end;
+    c := getCharNoSpace(line, pos);
+    if c = #0 then begin
+      break;
+    end;
+    if c <> ':' then begin
+      Result := R_SYNTAXERROR;
+      exit;
+    end;
+  until False;
+  lineLen := ctx.codeLen - lineLenPtr - 1;
+  if lineLen > $7F then begin
+    Result := R_OUTOFRANGE;
+    exit;
+  end;
+  ctx.code[lineLenPtr] := lineLen and $FF;
+  Result := R_OK;
+end;
+
+procedure encodeSymbolTable(var ctx: RBasicContext);
+var
+  i, j: integer;
+  v: VariableRef;
+  t: byte;
+
+  procedure putData(b: byte);
+  begin
+    with ctx do begin
+      if dataLen >= Length(Data) then begin
+        SetLength(Data, Length(Data) + 4096);
+      end;
+      Data[dataLen] := b;
+      Inc(dataLen);
+    end;
+  end;
+
+begin
+  ctx.dataLen := 0;
+  for i := Low(ctx.vars) to High(ctx.vars) do begin
+    v := ctx.vars[i];
+    if Length(v.Name) > 14 then begin
+      SetLength(v.Name, 14);
+    end;
+    t := ((v.typ and $0F) shl 4) or (Length(v.Name) and $0F);
+    putData(t);
+    for j := 1 to Length(v.Name) do begin
+      putData(Ord(v.Name[j]));
+    end;
+    if v.hasVal then begin
+      putData(4);
+      for j := 0 to 3 do begin
+        putData(v.val.b[j]);
+      end;
+    end
+    else begin
+      putData(2);
+      putData((v.ref shr 8) and $FF);
+      putData(v.ref and $FF);
+    end;
+  end;
+  putData(0); // symbol table terminator
 end;
 
 function BASIC_encode(const src: TStrings; out codeSeg, dataSeg: RSegment): integer;
@@ -2459,12 +2982,13 @@ var
 begin
   Result := R_OK;
   encodeError := '';
-  Segment_init(codeSeg);
-  Segment_init(dataSeg);
+  Segment_init(codeSeg, 0);
+  Segment_init(dataSeg, 0);
   with ctx do begin
     codeLen := 0;
     dataLen := 0;
     codePos := 0;
+    reqType := 0;
     SetLength(code, 64 * 1024);
     SetLength(Data, 64 * 1024);
     SetLength(Lines, 0);
@@ -2475,11 +2999,29 @@ begin
         pos := 0;
         Result := encodeLine(ctx, line, pos);
         if (Result <> R_OK) then begin
-          encodeError := ENCODE_ERRORS[Result] + ' @' + IntToStr(pos) + ' in ' + line;
+          if (Result >= 1) and (Result <= High(ENCODE_ERRORS)) then begin
+            encodeError := ENCODE_ERRORS[Result] + ' @' + IntToStr(pos) + ' in ' + line;
+          end
+          else begin
+            encodeError := 'ERROR ' + IntToStr(Result) + ' @' + IntToStr(pos) + ' in ' + line;
+          end;
+          exit;
         end;
       end;
-    until (line = '') or (Result <> R_OK);
+    until (line = '');
+    pushByte(ctx, 0); // program terminator
+    encodeSymbolTable(ctx);
+    Segment_init(codeSeg, ctx.codeLen);
+    if ctx.codeLen > 0 then begin
+      Move(ctx.code[0], codeSeg.Data[0], ctx.codeLen);
+    end;
+    Segment_init(dataSeg, ctx.dataLen);
+    if ctx.dataLen > 0 then begin
+      Move(ctx.Data[0], dataSeg.Data[0], ctx.dataLen);
+    end;
   end;
+  Result := R_OK;
+  encodeError := '';
 end;
 
 procedure InitIMP();

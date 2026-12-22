@@ -1,4 +1,4 @@
-(* Copyright (C) 2020-2021 Enrico Croce - AGPL >= 3.0
+(* Copyright (C) 2020-2026 Enrico Croce - AGPL >= 3.0
 *
 * This program is free software: you can redistribute it and/or modify it under the terms of the
 * GNU Affero General Public License as published by the Free Software Foundation, either version 3
@@ -54,7 +54,7 @@ function DAI_loadPNG(const image: TFPCustomImage; optimize: boolean; var seg: RS
 implementation
 
 uses
-  libGraph, libGraphFast, libGraphFull, libGraphFrame, libAudio, libBASIC;
+  Math, libGraph, libGraphFast, libGraphFull, libGraphFrame, libAudio, libBASIC;
 
 const
   EXCEPTION_FMT = 'Exception: %s';
@@ -72,56 +72,73 @@ end;
 function _saveSegData(const path: string; var seg: RSegment; const writeAddr: boolean): boolean;
 var
   fs: TBufferedFileStream;
-  i: integer;
+  i, len: integer;
 begin
   Result := False;
-  fs := TBufferedFileStream.Create(path, fmCreate);
+  fs := nil;
   try
     try
+      fs := TBufferedFileStream.Create(path, fmCreate);
       if writeAddr then begin
         fs.WriteWord(seg.addr);
       end;
-      for i := 0 to seg.size - 1 do begin
+      len := Min(seg.size, Length(seg.Data));
+      for i := 0 to len - 1 do begin
         fs.WriteByte(seg.Data[i]);
       end;
       Result := True;
     except
-      on E: Exception do lastError := Format(EXCEPTION_FMT, [E.Message]);
+      on E: Exception do
+        lastError := Format(EXCEPTION_FMT, [E.Message]);
     end;
   finally
-    fs.Free;
+    if (fs <> nil) then begin
+      fs.Free;
+    end;
   end;
 end;
 
 function _loadSegData(const path: string; var seg: RSegment; const readAddr: boolean): boolean;
 var
   fs: TBufferedFileStream;
-  sz: integer;
+  sz: int64;
   i: integer;
 begin
   Result := False;
-  fs := TBufferedFileStream.Create(path, fmOpenRead);
-  if (readAddr) then begin
-    sz := fs.Size - 2;
-    seg.addr := fs.ReadWord;
-  end
-  else begin
-    sz := fs.Size;
-    seg.addr := 0;
-  end;
-  SetLength(seg.Data, sz);
-  seg.size := sz;
+  fs := nil;
   try
     try
+      fs := TBufferedFileStream.Create(path, fmOpenRead);
+      if (readAddr) then begin
+        if (fs.Size < 2) then begin
+          lastError := 'Invalid segment';
+          exit;
+        end;
+        sz := fs.Size - 2;
+        seg.addr := fs.ReadWord;
+      end
+      else begin
+        sz := fs.Size;
+        seg.addr := 0;
+      end;
+      if (sz < 0) or (sz > (MAX_ADDR + 1)) then begin
+        lastError := 'Invalid segment size';
+        exit;
+      end;
+      SetLength(seg.Data, sz);
+      seg.size := sz;
       for i := 0 to sz - 1 do begin
         seg.Data[i] := fs.ReadByte();
       end;
       Result := True;
     except
-      on E: Exception do lastError := 'Exception: ' + E.Message;
+      on E: Exception do
+        lastError := Format(EXCEPTION_FMT, [E.Message]);
     end;
   finally
-    fs.Free;
+    if (fs <> nil) then begin
+      fs.Free;
+    end;
   end;
 end;
 
@@ -132,9 +149,18 @@ begin
   Result := False;
   Lines := TStringList.Create;
   try
-    Lines.LoadFromFile(inPath);
-    Dump_decode(Lines, seg);
-    Result := True;
+    try
+      Lines.LoadFromFile(inPath);
+      Result := Dump_decode(Lines, seg);
+      if not Result then begin
+        lastError := 'Invalid dump';
+      end;
+    except
+      on E: Exception do begin
+        Result := False;
+        lastError := Format(EXCEPTION_FMT, [E.Message]);
+      end;
+    end;
   finally
     Lines.Free;
   end;
@@ -268,32 +294,32 @@ begin
     lastError := ERR_INVALIDSEGMENT;
     exit;
   end;
-  curAddr := -1;
-  if (curAddr = -1) then begin
-    curAddr := seg.size - 1;
-  end;
+  curAddr := seg.size - 1;
   fbi.numCW := 0;
-  DAI_infoFrameBuffer(seg, curAddr, fbi);
+  if not DAI_infoFrameBuffer(seg, curAddr, fbi) then begin
+    lastError := 'Invalid Frame Buffer';
+    exit;
+  end;
   seg.entrypoint := curAddr - fbi.sizeVis + 1;
   image := nil;
   writer := nil;
   try
     image := TFPMemoryImage.Create(DAI_SCREEN_WIDTH, DAI_SCREEN_LINES);
     writer := TFPWriterPNG.Create;
-    if DAI_decodeFrameBuffer(seg, curAddr, image) then begin
-      try
+    try
+      if DAI_decodeFrameBuffer(seg, curAddr, image) then begin
         image.SaveToFile(outPath, writer);
         Result := True;
         lastError := '';
-      except
-        on E: Exception do begin
-          lastError := Format(EXCEPTION_FMT, [E.Message]);
-          exit;
-        end;
+      end
+      else begin
+        lastError := 'Invalid Frame Buffer';
       end;
-    end
-    else begin
-      lastError := 'Invalid Frame Buffer';
+    except
+      on E: Exception do begin
+        Result := False;
+        lastError := Format(EXCEPTION_FMT, [E.Message]);
+      end;
     end;
   finally
     if (image <> nil) then begin
@@ -318,32 +344,32 @@ begin
     lastError := ERR_INVALIDSEGMENT;
     exit;
   end;
-  curAddr := -1;
-  if (curAddr = -1) then begin
-    curAddr := seg.size - 1;
-  end;
+  curAddr := seg.size - 1;
   fbi.numCW := 0;
-  DAI_infoFrameBuffer(seg, curAddr, fbi);
+  if not DAI_infoFrameBuffer(seg, curAddr, fbi) then begin
+    lastError := 'Invalid Frame Buffer';
+    exit;
+  end;
   seg.entrypoint := curAddr - fbi.sizeVis + 1;
   image := nil;
   writer := nil;
   try
-    image := TFPMemoryImage.Create(DAI_SCREEN_WIDTH, DAI_SCREEN_LINES);
+    image := TFPMemoryImage.Create(DAI_IMAGE_WIDTH, DAI_IMAGE_LINES);
     writer := TFPWriterPNG.Create;
-    if DAI_decodeFullFrameBuffer(seg, curAddr, image) then begin
-      try
+    try
+      if DAI_decodeFullFrameBuffer(seg, curAddr, image) then begin
         image.SaveToFile(outPath, writer);
         Result := True;
         lastError := '';
-      except
-        on E: Exception do begin
-          lastError := Format(EXCEPTION_FMT, [E.Message]);
-          exit;
-        end;
+      end
+      else begin
+        lastError := 'Invalid Frame Buffer';
       end;
-    end
-    else begin
-      lastError := 'Invalid Frame Buffer';
+    except
+      on E: Exception do begin
+        Result := False;
+        lastError := Format(EXCEPTION_FMT, [E.Message]);
+      end;
     end;
   finally
     if (image <> nil) then begin
@@ -393,9 +419,10 @@ var
   sizeL, sizeH: integer;
 begin
   Result := False;
-  fs := TBufferedFileStream.Create(outPath, fmCreate);
+  fs := nil;
   try
     try
+      fs := TBufferedFileStream.Create(outPath, fmCreate);
       // File Type = 49 (31H for Binary file to load in UT with "R" command)
       fs.WriteByte($31);
       // Name Length
@@ -432,7 +459,7 @@ begin
         _writeByte(fs, b, cs);
       end;
       fs.writeByte(cs);
-      //
+
       Result := True;
       lastError := '';
     except
@@ -442,7 +469,9 @@ begin
       end;
     end;
   finally
-    fs.Free;
+    if (fs <> nil) then begin
+      fs.Free;
+    end;
   end;
 end;
 
@@ -452,11 +481,13 @@ var
   cs: integer;
   b: byte;
   sizeL, sizeH: integer;
+  symSize: integer;
 begin
   Result := False;
-  fs := TBufferedFileStream.Create(outPath, fmCreate);
+  fs := nil;
   try
     try
+      fs := TBufferedFileStream.Create(outPath, fmCreate);
       // File Type = 30H for Basic
       fs.WriteByte(BASIC_TAPEHEADER);
       // Name Length
@@ -481,16 +512,32 @@ begin
       end;
       fs.writeByte(cs);
       // Simbol Block
-      sizeL := 1;
-      sizeH := 0;
-      cs := 86;
-      _writeByte(fs, sizeH, cs);
-      _writeByte(fs, sizeL, cs);
-      fs.writeByte(cs);
-      cs := 86;
-      _writeByte(fs, 0, cs);
-      fs.writeByte(cs);
-      //
+      if Length(seg.auxData) > 0 then begin
+        symSize := Length(seg.auxData);
+        sizeL := symSize and 255;
+        sizeH := (symSize shr 8) and 255;
+        cs := 86;
+        _writeByte(fs, sizeH, cs);
+        _writeByte(fs, sizeL, cs);
+        fs.writeByte(cs);
+        cs := 86;
+        for b in seg.auxData do begin
+          _writeByte(fs, b, cs);
+        end;
+        fs.writeByte(cs);
+      end
+      else begin
+        sizeL := 1;
+        sizeH := 0;
+        cs := 86;
+        _writeByte(fs, sizeH, cs);
+        _writeByte(fs, sizeL, cs);
+        fs.writeByte(cs);
+        cs := 86;
+        _writeByte(fs, 0, cs);
+        fs.writeByte(cs);
+      end;
+
       Result := True;
       lastError := '';
     except
@@ -500,7 +547,9 @@ begin
       end;
     end;
   finally
-    fs.Free;
+    if (fs <> nil) then begin
+      fs.Free;
+    end;
   end;
 end;
 
@@ -592,7 +641,10 @@ begin
     end;
     _writeAudioSymbol(d, True);
     Audio_Trunc(d);
-    Audio_Save(d, outPath);
+    if not Audio_Save(d, outPath) then begin
+      lastError := 'Unable to write ' + outPath;
+      exit;
+    end;
     Result := True;
     lastError := '';
   except
@@ -687,6 +739,9 @@ begin
     SumL := sumL + L1 + L2 + L3 + L4;
     Inc(cntL);
     Inc(i, 4);
+  end;
+  if (cntL = 0) then begin
+    exit;
   end;
   bitL := sumL div cntL;
   Result := True;
@@ -880,12 +935,19 @@ begin
   Result := False;
   Lines := TStringList.Create;
   try
-    Lines.LoadFromFile(inPath);
-    if (Lines.Count > 0) then begin
-      Result := DAI_TextToFrameBuffer(Lines, seg, lastError);
-    end
-    else begin
-      lastError := 'Invalid path: ' + inPath;
+    try
+      Lines.LoadFromFile(inPath);
+      if (Lines.Count > 0) then begin
+        Result := DAI_TextToFrameBuffer(Lines, seg, lastError);
+      end
+      else begin
+        lastError := 'Invalid path: ' + inPath;
+      end;
+    except
+      on E: Exception do begin
+        Result := False;
+        lastError := Format(EXCEPTION_FMT, [E.Message]);
+      end;
     end;
   finally
     Lines.Free;
@@ -931,18 +993,33 @@ function DAI_loadBAS(const inPath: string; var seg: RSegment): boolean;
 var
   Lines: TStringList;
   codeSeg, dataSeg: RSegment;
-  Name: string;
+  res: integer;
+  segName: string;
 begin
   Result := False;
+  lastError := 'Unable to read ' + inPath;
   Lines := TStringList.Create;
-  Name := ExtractFileName(inPath);
-  if length(Name) > 255 then begin
-    SetLength(Name, 255);
-  end;
   try
-    Lines.LoadFromFile(inPath);
-    Result := BASIC_encode(Lines, codeSeg, dataSeg) = R_OK;
-    seg := codeSeg;
+    try
+      Lines.LoadFromFile(inPath);
+      res := BASIC_encode(Lines, codeSeg, dataSeg);
+      if (res = R_OK) then begin
+        segName := seg.Name;
+        seg := codeSeg;
+        seg.Name := segName;
+        seg.auxData := Copy(dataSeg.Data, 0, dataSeg.size);
+        Result := True;
+        lastError := '';
+      end
+      else begin
+        lastError := Format(BASICERR_FMT, [res]);
+      end;
+    except
+      on E: Exception do begin
+        Result := False;
+        lastError := Format(EXCEPTION_FMT, [E.Message]);
+      end;
+    end;
   finally
     Lines.Free;
   end;
@@ -960,11 +1037,11 @@ var
 begin
   Result := False;
   lastError := 'Invalid BASIC program';
-  if (seg.size < (1 + 3 + 1 + 3 + 3)) or (seg.Data[0] <> BASIC_TAPEHEADER) then begin
+  if (seg.size < 3) or (seg.Data[0] <> BASIC_TAPEHEADER) then begin
     exit;
   end;
   nameLen := seg.Data[1] * 256 + seg.Data[2];
-  if (seg.size < (1 + 3 + +1 + 3 + 3 + NameLen)) then begin
+  if (seg.size < (5 + nameLen)) then begin
     exit;
   end;
   SetLength(Name, nameLen);
@@ -972,30 +1049,38 @@ begin
     Name[i] := chr(seg.Data[1 + 3 + i - 1]);
   end;
   codeStart := 1 + 3 + nameLen + 1 + 3;
-  codeLen := seg.Data[codeStart - 3] * 256 + seg.Data[codeStart - 2];
-  if (seg.size < (1 + 3 + +1 + 3 + 3 + NameLen + codeLen)) then begin
+  if (seg.size < (codeStart + 3)) then begin
     exit;
   end;
-  dataStart := 1 + 3 + nameLen + 1 + 3 + codeLen + 1 + 3;
+  codeLen := seg.Data[codeStart - 3] * 256 + seg.Data[codeStart - 2];
+  if (seg.size < (codeStart + codeLen + 3)) then begin
+    exit;
+  end;
+  dataStart := codeStart + codeLen + 4;
+  if (seg.size < (dataStart + 2)) then begin
+    exit;
+  end;
   dataLen := seg.Data[dataStart - 3] * 256 + seg.Data[dataStart - 2];
-  if (seg.size < (1 + 3 + 1 + 3 + 3 + NameLen + codeLen + dataLen)) then begin
+  if (seg.size < (dataStart + dataLen)) then begin
     exit;
   end;
   Segment_copyRange(seg, codeSeg, codeStart, codeLen);
   Segment_copyRange(seg, dataSeg, dataStart, dataLen);
   src := TStringList.Create;
-  src.Add(Format(';tapename="%s"', [Name]));
   try
+    src.Add(Format(';tapename="%s"', [Name]));
+    res := R_INVALIDPROG;
     try
-      res := BASIC_decode(codeSeg, dataseg, src);
-    except
-      on E: Exception do begin
+      res := BASIC_decode(codeSeg, dataSeg, src);
+      if (res = R_OK) then begin
+        src.SaveToFile(outPath);
+        Result := True;
+        lastError := '';
+      end
+      else begin
         Result := False;
-        lastError := Format(EXCEPTION_FMT, [E.Message]);
+        lastError := Format(BASICERR_FMT, [res]);
       end;
-    end;
-    try
-      src.SaveToFile(outPath);
     except
       on E: Exception do begin
         Result := False;
@@ -1005,9 +1090,6 @@ begin
   finally
     FreeAndNil(src);
   end;
-  Result := (res = 0);
-  lastError := Format(BASICERR_FMT, [res]);
 end;
 
 end.
-

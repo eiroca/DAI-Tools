@@ -26,13 +26,27 @@ Build artifacts are placed in `src/pascal/main/DAI-Tools/` unless the
 `BUILD_PATH` environment variable is set. Build modes are `Default`, `Debug`,
 and `Release` (e.g. `lazbuild --build-mode=Release DTcli.lpi`).
 
+## Running tests
+
+Library unit tests use FPCUnit and live in `src/pascal/tests`:
+
+```sh
+cd src/pascal/tests
+lazbuild tests.lpi
+./tests/Default/tests --format=plain --all
+```
+
+Set `BUILD_PATH` to place build artifacts elsewhere, for example
+`BUILD_PATH=/tmp/dai-build/ lazbuild tests.lpi` and run
+`/tmp/dai-build/tests/Default/tests --format=plain --all`.
+
 ## Using DTcli
 
 ```sh
 DTcli --help
-DTcli --convert-file 'DAI_(bin)' input.bas -o output.dai
-DTcli --convert-graphic 'PNG_(full)' image.png -o preview.png
-DTcli --convert-frame 'DAI_(bin)' frame1.bin frame2.bin
+DTcli --convert-file='DAI_(bin)' input.bas -o output.dai
+DTcli --convert-graphic='PNG_(full)' image.png -o preview.png
+DTcli --convert-frame='DAI_(bin)' frame1.bin frame2.bin
 ```
 
 The conversion type argument is the output filter name shown by `--help`
@@ -58,6 +72,7 @@ Copy or link the repository's `DAI/` directory alongside the built
   - `gui/` — GUI form and format filter registry (`uFilters.pas`).
   - `lib/` — core units: segments and metadata, DAI file formats, graphics,
     audio, and BASIC encoding/decoding.
+- `src/pascal/tests/` — FPCUnit library test suite (`tests.lpi`).
 - `DAI/` — sample working files, archive area, and font ROM.
 - `docs/` — user manual and screenshots.
 
