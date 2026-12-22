@@ -4,3 +4,5 @@
 **/Thumbs.db
 /src/pascal/main/DAITools
 /src/pascal/main/DTcli
+/src/pascal/tests/tests
+/test

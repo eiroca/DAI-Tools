@@ -142,30 +142,6 @@ begin
   end;
 end;
 
-function DAI_loadDump(const inPath: string; var seg: RSegment): boolean;
-var
-  Lines: TStringList;
-begin
-  Result := False;
-  Lines := TStringList.Create;
-  try
-    try
-      Lines.LoadFromFile(inPath);
-      Result := Dump_decode(Lines, seg);
-      if not Result then begin
-        lastError := 'Invalid dump';
-      end;
-    except
-      on E: Exception do begin
-        Result := False;
-        lastError := Format(EXCEPTION_FMT, [E.Message]);
-      end;
-    end;
-  finally
-    Lines.Free;
-  end;
-end;
-
 function DAI_saveDump(const outPath: string; var seg: RSegment): boolean;
 var
   Lines: TStringList;
@@ -184,6 +160,30 @@ begin
     end;
     try
       Lines.SaveToFile(outPath);
+    except
+      on E: Exception do begin
+        Result := False;
+        lastError := Format(EXCEPTION_FMT, [E.Message]);
+      end;
+    end;
+  finally
+    Lines.Free;
+  end;
+end;
+
+function DAI_loadDump(const inPath: string; var seg: RSegment): boolean;
+var
+  Lines: TStringList;
+begin
+  Result := False;
+  Lines := TStringList.Create;
+  try
+    try
+      Lines.LoadFromFile(inPath);
+      Result := Dump_decode(Lines, seg);
+      if not Result then begin
+        lastError := 'Invalid dump';
+      end;
     except
       on E: Exception do begin
         Result := False;
@@ -236,6 +236,16 @@ begin
   end;
 end;
 
+function DAI_loadBin(const inPath: string; var seg: RSegment): boolean;
+begin
+  Result := False;
+  lastError := 'Unable to read ' + inPath;
+  if _loadSegData(inPath, seg, False) then begin
+    Result := True;
+    lastError := '';
+  end;
+end;
+
 function DAI_saveSBin(const outPath: string; var seg: RSegment): boolean;
 begin
   Result := False;
@@ -251,31 +261,21 @@ begin
   end;
 end;
 
-function DAI_loadDAI(const inPath: string; var seg: RSegment): boolean;
-begin
-  Result := False;
-  lastError := 'Unable to read ' + inPath;
-  if _loadSegData(inPath, seg, False) then begin
-    Result := True;
-    lastError := '';
-  end;
-end;
-
-function DAI_loadBin(const inPath: string; var seg: RSegment): boolean;
-begin
-  Result := False;
-  lastError := 'Unable to read ' + inPath;
-  if _loadSegData(inPath, seg, False) then begin
-    Result := True;
-    lastError := '';
-  end;
-end;
-
 function DAI_loadSBin(const inPath: string; var seg: RSegment): boolean;
 begin
   Result := False;
   lastError := 'Unable to read ' + inPath;
   if _loadSegData(inPath, seg, True) then begin
+    Result := True;
+    lastError := '';
+  end;
+end;
+
+function DAI_loadDAI(const inPath: string; var seg: RSegment): boolean;
+begin
+  Result := False;
+  lastError := 'Unable to read ' + inPath;
+  if _loadSegData(inPath, seg, False) then begin
     Result := True;
     lastError := '';
   end;
@@ -459,7 +459,6 @@ begin
         _writeByte(fs, b, cs);
       end;
       fs.writeByte(cs);
-
       Result := True;
       lastError := '';
     except
@@ -537,7 +536,6 @@ begin
         _writeByte(fs, 0, cs);
         fs.writeByte(cs);
       end;
-
       Result := True;
       lastError := '';
     except
@@ -851,7 +849,7 @@ begin
   end;
 end;
 
-function _loadPNG(image: TFPCustomImage; var seg: RSegment; optimize: boolean): boolean;
+function _loadPNG(constref image: TFPCustomImage; var seg: RSegment; optimize: boolean): boolean;
 begin
   Result := False;
   Segment_init(seg, $C000);
@@ -928,32 +926,6 @@ begin
   Result := _loadPNG(inPath, seg, True);
 end;
 
-function DAI_loadHRFB(const inPath: string; var seg: RSegment): boolean;
-var
-  Lines: TStringList;
-begin
-  Result := False;
-  Lines := TStringList.Create;
-  try
-    try
-      Lines.LoadFromFile(inPath);
-      if (Lines.Count > 0) then begin
-        Result := DAI_TextToFrameBuffer(Lines, seg, lastError);
-      end
-      else begin
-        lastError := 'Invalid path: ' + inPath;
-      end;
-    except
-      on E: Exception do begin
-        Result := False;
-        lastError := Format(EXCEPTION_FMT, [E.Message]);
-      end;
-    end;
-  finally
-    Lines.Free;
-  end;
-end;
-
 function DAI_saveHRFB(const outPath: string; var seg: RSegment): boolean;
 var
   Lines: TStringList;
@@ -978,6 +950,32 @@ begin
     end;
     try
       Lines.SaveToFile(outPath);
+    except
+      on E: Exception do begin
+        Result := False;
+        lastError := Format(EXCEPTION_FMT, [E.Message]);
+      end;
+    end;
+  finally
+    Lines.Free;
+  end;
+end;
+
+function DAI_loadHRFB(const inPath: string; var seg: RSegment): boolean;
+var
+  Lines: TStringList;
+begin
+  Result := False;
+  Lines := TStringList.Create;
+  try
+    try
+      Lines.LoadFromFile(inPath);
+      if (Lines.Count > 0) then begin
+        Result := DAI_TextToFrameBuffer(Lines, seg, lastError);
+      end
+      else begin
+        lastError := 'Invalid path: ' + inPath;
+      end;
     except
       on E: Exception do begin
         Result := False;

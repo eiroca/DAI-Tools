@@ -92,7 +92,7 @@
         <PackageName Value="LCLBase"/>
       </Item1>
     </RequiredPackages>
-    <Units Count="14">
+    <Units Count="15">
       <Unit0>
         <Filename Value="DTcli.lpr"/>
         <IsPartOfProject Value="True"/>
@@ -149,6 +149,10 @@
         <Filename Value="lib\libDAIMath.pas"/>
         <IsPartOfProject Value="True"/>
       </Unit13>
+      <Unit14>
+        <Filename Value="gui\uCLI.pas"/>
+        <IsPartOfProject Value="True"/>
+      </Unit14>
     </Units>
   </ProjectOptions>
   <CompilerOptions>
@@ -162,6 +166,11 @@
       <OtherUnitFiles Value="gui;lib"/>
       <UnitOutputDirectory Value="$Env(BUILD_PATH)$NameOnly($(ProjFile))\$(BuildMode)\units-$(TargetCPU)-$(TargetOS)"/>
     </SearchPaths>
+    <Linking>
+      <Debugging>
+        <DebugInfoType Value="dsDwarf3"/>
+      </Debugging>
+    </Linking>
   </CompilerOptions>
   <Debugging>
     <Exceptions Count="3">

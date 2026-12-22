@@ -31,11 +31,10 @@ type
   end;
 
 var
-  FONT_PATHNAME: array of string = (
-    'DAI' + PathDelim + 'ROMS' + PathDelim + 'nch.bin',
-    'DAI' + PathDelim + 'nch.bin',
+  FONT_PATHNAME: array of string = (//-
+    'DAI' + PathDelim + 'ROMS' + PathDelim + 'nch.bin', //-
+    'DAI' + PathDelim + 'nch.bin', //-
     'nch.bin');
-
 
 function FindLoadFilter(const idx: integer): PFilter;
 function FindSaveFilter(const idx: integer): PFilter;
@@ -145,11 +144,26 @@ begin
 end;
 
 initialization
-  LOAD_FILTERS := [newFilter('bin', 'BIN', @DAI_loadBin), newFilter('sbin', 'SBIN', @DAI_loadSBin), newFilter('dump', 'dump', @DAI_loadDump),
-    newFilter('dai', 'DAI', @DAI_loadDAI), newFilter('wav', 'WAV', @DAI_loadWAV), newFilter('hrfb', 'HRFB', @DAI_loadHRFB), newFilter('bas', 'BAS', @DAI_loadBAS),
-    newFilter('png', 'PNG', @DAI_loadPNGOpt), newFilter('png', 'PNG (big)', @DAI_loadPNG)];
-  SAVE_FILTERS := [newFilter('bin', 'BIN', @DAI_saveBin), newFilter('sbin', 'SBIN', @DAI_saveSBin), newFilter('dump', 'dump', @DAI_saveDump),
-    newFilter('asm', 'asm', @DAI_saveASM), newFilter('png', 'PNG (full)', @DAI_saveFullPNG), newFilter('png', 'PNG (fast)', @DAI_savePNG),
-    newFilter('hrfb', 'HRFB', @DAI_saveHRFB), newFilter('dai', 'DAI (bin)', @DAI_saveDAIbin), newFilter('dai', 'DAI (basic)', @DAI_saveDAIbas),
-    newFilter('bas', 'BAS', @DAI_saveBAS), newFilter('wav', 'WAV', @DAI_saveWAV)];
+  LOAD_FILTERS := [ // load
+    newFilter('bin', 'BIN', @DAI_loadBin),    // -
+    newFilter('sbin', 'SBIN', @DAI_loadSBin), // -
+    newFilter('dump', 'dump', @DAI_loadDump), // -
+    newFilter('dai', 'DAI', @DAI_loadDAI),    // -
+    newFilter('wav', 'WAV', @DAI_loadWAV),    // -
+    newFilter('hrfb', 'HRFB', @DAI_loadHRFB), // -
+    newFilter('bas', 'BAS', @DAI_loadBAS),    // -
+    newFilter('png', 'PNG', @DAI_loadPNGOpt), // -
+    newFilter('png', 'PNG (big)', @DAI_loadPNG)];
+  SAVE_FILTERS := [ // save
+    newFilter('bin', 'BIN', @DAI_saveBin),            // -
+    newFilter('sbin', 'SBIN', @DAI_saveSBin),         // -
+    newFilter('dump', 'dump', @DAI_saveDump),         // -
+    newFilter('asm', 'asm', @DAI_saveASM),            // -
+    newFilter('png', 'PNG (full)', @DAI_saveFullPNG), // -
+    newFilter('png', 'PNG (fast)', @DAI_savePNG),     // -
+    newFilter('hrfb', 'HRFB', @DAI_saveHRFB),         // -
+    newFilter('dai', 'DAI (bin)', @DAI_saveDAIbin),   // -
+    newFilter('dai', 'DAI (basic)', @DAI_saveDAIbas), // -
+    newFilter('bas', 'BAS', @DAI_saveBAS),            // -
+    newFilter('wav', 'WAV', @DAI_saveWAV)];
 end.
