@@ -30,6 +30,7 @@ implementation
 type
   RColArr = array[0..15] of integer;
   RPxlArr = array[0..DAI_SCREEN_WIDTH - 1] of byte;
+  TPxlCols = array[0..7] of TFPColor;
 
   RRowDef = record
     yp: integer;
@@ -45,7 +46,7 @@ type
 
   RScreen = array[0..DAI_SCAN_LINES - 1] of RRowDef;
 
-procedure _findColorPair(freq: RColArr; out C1, C2: integer);
+procedure _findColorPair(freq: RColArr; out CL_FG, CL_BG: integer);
 var
   idx: array[0..15] of integer;
   i: integer;
@@ -69,10 +70,10 @@ begin
     end;
     n := newn;
   until (n = 0);
-  C1 := idx[15];
-  C2 := idx[14];
-  if (freq[c2] = 0) then begin // 1 color only
-    c2 := c1;
+  CL_FG := idx[15];
+  CL_BG := idx[14];
+  if (freq[CL_BG] = 0) then begin // 1 color only
+    CL_BG := CL_FG;
   end;
 end;
 
@@ -110,6 +111,61 @@ begin
       end;
     end;
   end;
+end;
+
+procedure _encodeBlock16(const cols: TPxlCols; var carry: integer; const pal: TFPPalette; out data1, data2: integer);
+var
+  blkCol: RColArr;
+  i, tC, c16: integer;
+  CL_FG, CL_BG: integer;
+  v, m: integer;
+begin
+  FillByte(blkCol, SizeOf(blkCol), 0);
+  for i := 0 to 7 do begin
+    c16 := _findBestColor(cols[i], DAI_PALETTE);
+    Inc(blkCol[c16]);
+  end;
+  _findColorPair(blkCol, CL_FG, CL_BG);
+  if (CL_FG > CL_BG) then begin
+    tC := CL_FG;
+    CL_FG := CL_BG;
+    CL_BG := tC;
+  end;
+  pal[0] := DAI_PALETTE[CL_FG];
+  pal[1] := DAI_PALETTE[CL_BG];
+  v := 0;
+  if (CL_FG <> CL_BG) then begin
+    m := $80;
+    for i := 0 to 7 do begin
+      if (_findBestColor(cols[i], pal) = 0) then begin
+        v := v or m;
+      end;
+      m := m shr 1;
+    end;
+  end
+  else begin
+    // A solid field needs a foreground bit to make its background active
+    // for the carry-over hardware.
+    v := $80;
+  end;
+  // Background carry-over hardware renders leading 0 bits with the previous
+  // field's background until the first foreground (1) bit. Swap the colors
+  // and invert the mask when needed so those bits still show the field's
+  // background.
+  if ((v and $80) = 0) and (carry >= 0) and (carry <> CL_BG) then begin
+    tC := CL_FG;
+    CL_FG := CL_BG;
+    CL_BG := tC;
+    v := v xor $FF;
+  end;
+  if (v <> 0) then begin
+    carry := CL_BG;
+  end
+  else if (carry < 0) then begin
+    carry := CL_BG;
+  end;
+  data1 := v;
+  data2 := (CL_FG shl 4) or CL_BG;
 end;
 
 function _compareRows(const row1, row2: RRowDef): boolean;
@@ -189,12 +245,12 @@ procedure _emitGraph16(var seg: RSegment; var addr: integer; const h: integer; c
 var
   xc, x: integer;
   posX: integer;
-  blkCol: RColArr;
-  col: TFPColor;
-  tC, C1, C2, c16: integer;
+  cols: TPxlCols;
+  carry: integer;
   pal: TFPPalette;
   CW: word;
-  i, r, v, m: integer;
+  i, r: integer;
+  data1, data2: integer;
 begin
   pal := TFPPalette.Create(2);
   posX := 0;
@@ -210,38 +266,16 @@ begin
   Dec(addr);
   seg.Data[addr] := CW and $FF;
   Dec(addr);
-  blkCol[0] := 0;
+  carry := -1;
   for xc := 0 to RES_COLS[r] - 1 do begin
-    FillByte(blkCol, SizeOf(blkCol), 0);
     for x := 0 to 7 do begin
-      c16 := lin.pxl[PosX];
-      Inc(blkCol[c16]);
+      cols[x] := DAI_PALETTE[lin.pxl[posX]];
       Inc(posX);
     end;
-    _findColorPair(blkCol, C1, C2);
-    if (C1 > C2) then begin
-      tC := C1;
-      C1 := C2;
-      C2 := tC;
-    end;
-    pal[0] := DAI_PALETTE[C1];
-    pal[1] := DAI_PALETTE[C2];
-    v := 0;
-    if (C1 <> C2) then begin
-      m := $80;
-      Dec(posX, 8);
-      for x := 0 to 7 do begin
-        col := DAI_PALETTE[lin.pxl[PosX]];
-        if _findBestColor(col, pal) = 0 then begin
-          v := v or m;
-        end;
-        m := m shr 1;
-        Inc(posX);
-      end;
-    end;
-    seg.Data[addr] := v;
+    _encodeBlock16(cols, carry, pal, data1, data2);
+    seg.Data[addr] := data1;
     Dec(addr);
-    seg.Data[addr] := C1 shl 4 + C2;
+    seg.Data[addr] := data2;
     Dec(addr);
   end;
   FreeAndNil(pal);
@@ -368,60 +402,35 @@ function DAI_createFrame(var seg: RSegment; const C: TFPCustomImage): boolean;
 var
   xc, x, y: integer;
   posX, PosY: integer;
-  blkCol: RColArr;
-  col: TFPColor;
-  tC, C1, C2, c16: integer;
+  cols: TPxlCols;
+  carry: integer;
   pal: TFPPalette;
   CW: word;
   addr: integer;
-  v, m: integer;
+  data1, data2: integer;
 begin
   Segment_resize(seg, $C000);
   Result := False;
   posY := 0;
-  posX := 0;
-  blkCol[0] := 0;
   addr := $BFFF;
   pal := TFPPalette.Create(2);
   for y := 0 to DAI_SCREEN_LINES - 1 do begin
     posX := 0;
+    carry := -1;
     CW := DAI_encodeControlWord(2, 2, 0, False, False, 0, 0);
     seg.Data[addr] := (CW shr 8) and $FF;
     Dec(addr);
     seg.Data[addr] := CW and $FF;
     Dec(addr);
     for xc := 0 to 44 - 1 do begin
-      FillByte(blkCol, SizeOf(blkCol), 0);
       for x := 0 to 7 do begin
-        col := C.Colors[posX, PosY];
-        c16 := _findBestColor(col, DAI_PALETTE);
-        Inc(blkCol[c16]);
+        cols[x] := C.Colors[posX, PosY];
         Inc(posX);
       end;
-      _findColorPair(blkCol, C1, C2);
-      if (C1 > C2) then begin
-        tC := C1;
-        C1 := C2;
-        C2 := tC;
-      end;
-      pal[0] := DAI_PALETTE[C1];
-      pal[1] := DAI_PALETTE[C2];
-      v := 0;
-      if (C1 <> C2) then begin
-        m := $80;
-        Dec(posX, 8);
-        for x := 0 to 7 do begin
-          col := C.Colors[posX, PosY];
-          if _findBestColor(col, pal) = 0 then begin
-            v := v or m;
-          end;
-          m := m shr 1;
-          Inc(posX);
-        end;
-      end;
-      seg.Data[addr] := v;
+      _encodeBlock16(cols, carry, pal, data1, data2);
+      seg.Data[addr] := data1;
       Dec(addr);
-      seg.Data[addr] := C1 shl 4 + C2;
+      seg.Data[addr] := data2;
       Dec(addr);
     end;
     Inc(posY);
