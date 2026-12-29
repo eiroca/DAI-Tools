@@ -180,43 +180,26 @@ begin
         exit;
       end;
       Dec(curAddr, CW.data_size);
+      col16 := (CW.mode and %10) <> 0;
       if CW.unit_color then begin
         e := mFill;
         v := CW.line_width;
-        case CW.mode of
-          %00: begin
-            col16 := False;
-          end;
-          %01: begin
-            col16 := True;
-          end;
-          %10: begin
-            col16 := False;
-          end;
-          else begin // %11
-            col16 := True;
-          end;
-        end;
       end
       else begin
         case CW.mode of
           %00: begin
-            col16 := False;
             v := CW.line_width;
             e := mGraph;
           end;
           %01: begin
-            col16 := True;
             v := CW.line_colCnt;
             e := mText;
           end;
           %10: begin
-            col16 := False;
             v := CW.line_width;
             e := mGraph;
           end;
           else begin // %11
-            col16 := True;
             v := CW.line_colCnt;
             e := mText;
           end;
@@ -290,6 +273,7 @@ var
   md: string;
   c1, c2: string;
   palette: boolean;
+  carry, first: integer;
 begin
   Result := False;
   curLin := 0;
@@ -359,6 +343,7 @@ begin
       s := s + Format(FMT_WORD, [data1, data2]);
     end
     else if (md = 'G') then begin
+      carry := seg.Data[curAddr - 1] and $0F;
       for i := 0 to CW.line_colCnt - 1 do begin
         data1 := seg.Data[curAddr];
         Dec(curAddr);
@@ -368,13 +353,28 @@ begin
           s := s + ' ';
           c1 := IntToHex(data2 and $0F, 1);
           c2 := IntToHex((data2 shr 4) and $0F, 1);
+          first := -1;
+          if (data1 <> 0) then begin
+            for k := 0 to 7 do begin
+              if (((data1 shr (7 - k)) and $01) <> 0) then begin
+                first := k;
+                break;
+              end;
+            end;
+          end;
           for k := 0 to 7 do begin
-            if ((data1 shr (7 - k)) and $01) <> 0 then begin
+            if (first < 0) or (k < first) then begin
+              s := s + IntToHex(carry, 1);
+            end
+            else if ((data1 shr (7 - k)) and $01) <> 0 then begin
               s := s + c2;
             end
             else begin
               s := s + c1;
             end;
+          end;
+          if (first >= 0) then begin
+            carry := data2 and $0F;
           end;
         end
         else begin

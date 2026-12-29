@@ -113,32 +113,77 @@ begin
   end;
 end;
 
-procedure _encodeBlock16(const cols: TPxlCols; var carry: integer; const pal: TFPPalette; out data1, data2: integer);
+procedure _encodeBlock16(const cols: TPxlCols; var carry: integer; const pal1, pal2: TFPPalette; out data1, data2: integer);
 var
   blkCol: RColArr;
   i, tC, c16: integer;
   CL_FG, CL_BG: integer;
+  BestCol: integer;
   v, m: integer;
+  pal: TFPPalette;
+  useCarry, FGStart, haveFirst: boolean;
+  carryMask: integer;
 begin
+  useCarry := True;
+  FGStart := False;
+  haveFirst := False;
+  carryMask := $FF;
   FillByte(blkCol, SizeOf(blkCol), 0);
   for i := 0 to 7 do begin
     c16 := _findBestColor(cols[i], DAI_PALETTE);
     Inc(blkCol[c16]);
   end;
   _findColorPair(blkCol, CL_FG, CL_BG);
+  // Ordina i colori per aumentare la compressibilità
   if (CL_FG > CL_BG) then begin
     tC := CL_FG;
     CL_FG := CL_BG;
     CL_BG := tC;
   end;
-  pal[0] := DAI_PALETTE[CL_FG];
-  pal[1] := DAI_PALETTE[CL_BG];
+  pal2[0] := DAI_PALETTE[CL_FG];
+  pal2[1] := DAI_PALETTE[CL_BG];
+  if (carry >= 0) then begin
+    pal1[0] := DAI_PALETTE[carry];
+    pal1[1] := DAI_PALETTE[CL_FG];
+    pal1[2] := DAI_PALETTE[CL_BG];
+    useCarry := True;
+    pal := pal1;
+  end
+  else begin
+    useCarry := False;
+    pal := pal2;
+  end;
   v := 0;
   if (CL_FG <> CL_BG) then begin
     m := $80;
     for i := 0 to 7 do begin
-      if (_findBestColor(cols[i], pal) = 0) then begin
-        v := v or m;
+      BestCol := _findBestColor(cols[i], pal);
+      if useCarry and (BestCol = 0) then begin
+        // vecchio backgound ancora valido, blocca il bit a 0 togliendolo dalla mask
+        carryMask := carryMask xor m;
+      end
+      else begin
+        if (useCarry) then begin
+          // Scarta il carry, o FG o BG
+          Dec(BestCol);
+          pal := pal2;
+        end;
+        if (BestCol = 0) then begin
+          // FG
+          if not haveFirst then begin
+            // ultimo bit era carry, nuovo è FG -> tutto OK
+            FGStart := True;
+          end;
+          v := v or m;
+        end
+        else begin
+          // BG: se e' il primo bit dopo il carry, FG e BG vanno scambiati
+          if not haveFirst then begin
+            FGStart := False;
+          end;
+        end;
+        haveFirst := True;
+        useCarry := False;
       end;
       m := m shr 1;
     end;
@@ -146,22 +191,33 @@ begin
   else begin
     // A solid field needs a foreground bit to make its background active
     // for the carry-over hardware.
-    v := $80;
+    // CL_FG = CL_BG
+    if (carry <> CL_FG) then  begin
+      data1 := $FF;
+      data2 := (CL_FG shl 4) or CL_BG;
+      carry := CL_FG;
+    end
+    else begin // solid backgound with carried color -> no changes
+      CL_BG := $00;
+      CL_FG := $00;
+      data1 := $00;
+      data2 := (CL_FG shl 4) or CL_BG;
+    end;
+    exit;
   end;
   // Background carry-over hardware renders leading 0 bits with the previous
   // field's background until the first foreground (1) bit. Swap the colors
   // and invert the mask when needed so those bits still show the field's
   // background.
-  if ((v and $80) = 0) and (carry >= 0) and (carry <> CL_BG) then begin
+  if (not FGStart) then begin
+    // Inverti FG con BG(nuovo) preserva BG(carry)
     tC := CL_FG;
     CL_FG := CL_BG;
     CL_BG := tC;
-    v := v xor $FF;
+    // Inverte i bit di FG e BG, setta a 0 quelli che devono usare il carry
+    v := ((v xor $FF) and carryMask);
   end;
-  if (v <> 0) then begin
-    carry := CL_BG;
-  end
-  else if (carry < 0) then begin
+  if (v <> 0) or (carry < 0) then begin
     carry := CL_BG;
   end;
   data1 := v;
@@ -241,18 +297,19 @@ begin
   Dec(addr);
 end;
 
-procedure _emitGraph16(var seg: RSegment; var addr: integer; const h: integer; const lin: RRowDef);
+procedure _emitRow16Cols(var seg: RSegment; var addr: integer; const h: integer; const lin: RRowDef);
 var
   xc, x: integer;
   posX: integer;
   cols: TPxlCols;
   carry: integer;
-  pal: TFPPalette;
+  pal1, pal2: TFPPalette;
   CW: word;
   i, r: integer;
   data1, data2: integer;
 begin
-  pal := TFPPalette.Create(2);
+  pal1 := TFPPalette.Create(3);
+  pal2 := TFPPalette.Create(2);
   posX := 0;
   r := 2;
   for i := low(RES_WIDTH) to high(RES_WIDTH) do begin
@@ -272,13 +329,14 @@ begin
       cols[x] := DAI_PALETTE[lin.pxl[posX]];
       Inc(posX);
     end;
-    _encodeBlock16(cols, carry, pal, data1, data2);
+    _encodeBlock16(cols, carry, pal1, pal2, data1, data2);
     seg.Data[addr] := data1;
     Dec(addr);
     seg.Data[addr] := data2;
     Dec(addr);
   end;
-  FreeAndNil(pal);
+  FreeAndNil(pal1);
+  FreeAndNil(pal2);
 end;
 
 const
@@ -294,6 +352,8 @@ var
   addr: integer;
   Screen: RScreen;
   cct: ColorTable;
+  f, j, col1, col2, cidx: integer;
+  ok: boolean;
 begin
   Segment_resize(seg, $C000);
   Result := False;
@@ -356,6 +416,35 @@ begin
             Inc(x, 2);
           end;
           if (diff <= MAX_DIFFS) then begin
+            // Each 16-color field can encode at most two colors.
+            ok := True;
+            for f := 0 to RES_COLS[r - 1] - 1 do begin
+              col1 := -1;
+              col2 := -1;
+              for j := 0 to 7 do begin
+                cidx := pxl[(f * 8 + j) * 2];
+                if (cidx <> col1) then begin
+                  if (col1 < 0) then begin
+                    col1 := cidx;
+                  end
+                  else if (cidx <> col2) then begin
+                    if (col2 < 0) then begin
+                      col2 := cidx;
+                    end
+                    else begin
+                      ok := False;
+                      break;
+                    end;
+                  end;
+                end;
+              end;
+              if not ok then begin
+                break;
+              end;
+            end;
+            if not ok then begin
+              break;
+            end;
             y := 0;
             w := w div 2;
             for x := 0 to w - 1 do begin
@@ -387,7 +476,7 @@ begin
         _emitFill(seg, addr, hh, screen[curLin]);
       end
       else begin
-        _emitGraph16(seg, addr, hh, screen[curLin]);
+        _emitRow16Cols(seg, addr, hh, screen[curLin]);
       end;
       Dec(ht, hh);
     end;
@@ -404,7 +493,7 @@ var
   posX, PosY: integer;
   cols: TPxlCols;
   carry: integer;
-  pal: TFPPalette;
+  pal1, pal2: TFPPalette;
   CW: word;
   addr: integer;
   data1, data2: integer;
@@ -413,7 +502,8 @@ begin
   Result := False;
   posY := 0;
   addr := $BFFF;
-  pal := TFPPalette.Create(2);
+  pal1 := TFPPalette.Create(3);
+  pal2 := TFPPalette.Create(2);
   for y := 0 to DAI_SCREEN_LINES - 1 do begin
     posX := 0;
     carry := -1;
@@ -427,7 +517,7 @@ begin
         cols[x] := C.Colors[posX, PosY];
         Inc(posX);
       end;
-      _encodeBlock16(cols, carry, pal, data1, data2);
+      _encodeBlock16(cols, carry, pal1, pal2, data1, data2);
       seg.Data[addr] := data1;
       Dec(addr);
       seg.Data[addr] := data2;
@@ -437,7 +527,8 @@ begin
   end;
   _emitFooter(seg, addr);
   Segment_slice(seg, addr + 1, $BFFF);
-  FreeAndNil(pal);
+  FreeAndNil(pal1);
+  FreeAndNil(pal2);
   Result := True;
 end;
 

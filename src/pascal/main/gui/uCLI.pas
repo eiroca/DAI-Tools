@@ -106,7 +106,7 @@ begin
     SetLength(opts, 0);
   end;
   with CMDS[1] do begin
-    cmdID := 0;
+    cmdID := 1;
     sName := 'c';
     lName := 'convert-file';
     hasValue := True;
@@ -114,6 +114,7 @@ begin
     opts := [OPT_OUTPUT, OPT_INTYPE];
   end;
   with CMDS[2] do begin
+    cmdID := 2;
     sName := 'g';
     lName := 'convert-graphic';
     desc := 'convert a PNG in different DAI file formats';
@@ -121,6 +122,7 @@ begin
     opts := [OPT_OUTPUT, OPT_QUANTIZE, OPT_DITHER, OPT_OPTIMIZE];
   end;
   with CMDS[3] do begin
+    cmdID := 3;
     sName := 'f';
     lName := 'convert-frame';
     hasValue := True;
@@ -152,12 +154,12 @@ begin
       lNames.Add(ln);
       for o := Low(opts) to high(opts) do begin
         if (opts[o].hasValue) then begin
-          sn := sName + ':';
-          ln := lName + ':';
+          sn := opts[o].sName + ':';
+          ln := opts[o].lName + ':';
         end
         else begin
-          sn := sName;
-          ln := lName;
+          sn := opts[o].sName;
+          ln := opts[o].lName;
         end;
         lNames.Add(ln);
         if not CharInSet(opts[o].sName, os) then begin

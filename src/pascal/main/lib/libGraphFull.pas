@@ -82,28 +82,40 @@ begin
   end;
 end;
 
-procedure _drawBlockGraph16(data1, data2: integer; i, curScanLine, xl, yl: integer; C: TFPCustomImage); inline;
+procedure _drawBlockGraph16(var carry: integer; data1, data2: integer; i, curScanLine, xl, yl: integer; C: TFPCustomImage); inline;
 var
   j, k, s: integer;
   col: TFPColor;
   colIdx: integer;
   posX, posY: integer;
-  c1, c2: integer;
+  CL_FG, CL_BG, first: integer;
 begin
   posY := curScanLine;
   if (posY + yl >= C.Height) then begin
     yl := C.Height - posY;
   end;
-  c1 := data2 and $0F;
-  c2 := (data2 shr 4) and $0F;
+  CL_BG := data2 and $0F;
+  CL_FG := (data2 shr 4) and $0F;
+  first := -1;
+  if (data1 <> 0) then begin
+    for k := 0 to 7 do begin
+      if (((data1 shr (7 - k)) and $01) <> 0) then begin
+        first := k;
+        break;
+      end;
+    end;
+  end;
   for j := 0 to yl - 1 do begin
     posX := (i * 8) * xl;
     for k := 0 to 7 do begin
-      if ((data1 shr (7 - k)) and $01) <> 0 then begin
-        colIdx := c2;
+      if (first < 0) or (k < first) then begin
+        colIdx := carry;
+      end
+      else if ((data1 shr (7 - k)) and $01) <> 0 then begin
+        colIdx := CL_FG;
       end
       else begin
-        colIdx := c1;
+        colIdx := CL_BG;
       end;
       col := DAI_PALETTE[colIdx];
       for s := 0 to xl - 1 do begin
@@ -112,6 +124,9 @@ begin
       end;
     end;
     Inc(posY);
+  end;
+  if (first >= 0) then begin
+    carry := CL_BG;
   end;
 end;
 
@@ -212,14 +227,16 @@ end;
 procedure _fillColor16(var seg: RSegment; var curAddr: integer; curScanLine, xc, xl, yl: integer; C: TFPCustomImage);
 var
   data1, data2: integer;
+  carry: integer;
   i: integer;
 begin
   data1 := seg.Data[curAddr];
   Dec(curAddr);
   data2 := seg.Data[curAddr];
   Dec(curAddr);
+  carry := data2 and $0F;
   for  i := 0 to xc - 1 do begin
-    _drawBlockGraph16(data1, data2, i, curScanLine, xl, yl, C);
+    _drawBlockGraph16(carry, data1, data2, i, curScanLine, xl, yl, C);
   end;
 end;
 
@@ -240,14 +257,16 @@ end;
 procedure _decodeGraph16(var seg: RSegment; var curAddr: integer; curScanLine, xc, xl, yl: integer; C: TFPCustomImage);
 var
   data1, data2: integer;
+  carry: integer;
   i: integer;
 begin
+  carry := seg.Data[curAddr - 1] and $0F;
   for  i := 0 to xc - 1 do begin
     data1 := seg.Data[curAddr];
     Dec(curAddr);
     data2 := seg.Data[curAddr];
     Dec(curAddr);
-    _drawBlockGraph16(data1, data2, i, curScanLine, xl, yl, C);
+    _drawBlockGraph16(carry, data1, data2, i, curScanLine, xl, yl, C);
   end;
 end;
 

@@ -27,6 +27,7 @@ type
     procedure TestControlWordEncodeDecode;
     procedure TestInitFont;
     procedure TestTextFrameBufferRoundTrip;
+    procedure TestInfoFrameBufferColorDepth;
     procedure TestColorTokens;
     procedure TestTextFrameBufferInvalid;
   end;
@@ -145,6 +146,33 @@ begin
     AssertTrue(Pos('$', outText) > 0);
   finally
     outLines.Free;
+    src.Free;
+  end;
+end;
+
+procedure TLibGraphTest.TestInfoFrameBufferColorDepth;
+var
+  src: TStringList;
+  seg: RSegment;
+  msg, line: string;
+  fbi: RFrameBufferInfo;
+  i, j: integer;
+begin
+  src := TStringList.Create;
+  try
+    line := '528x16 G';
+    for j := 1 to 66 do begin
+      line := line + ' $0000';
+    end;
+    for i := 1 to 13 do begin
+      src.Add(line);
+    end;
+    AssertTrue(DAI_TextToFrameBuffer(src, seg, msg));
+    AssertEquals('', msg);
+    AssertTrue(DAI_infoFrameBuffer(seg, seg.size - 1, fbi));
+    AssertTrue(fbi.stat[mGraph].col_16);
+    AssertFalse(fbi.stat[mGraph].col_04);
+  finally
     src.Free;
   end;
 end;

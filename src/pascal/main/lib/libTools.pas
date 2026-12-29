@@ -288,6 +288,7 @@ var
   conf: TJsonConfig;
   aName: unicodestring;
   sa, ea: integer;
+  sLoad, sEnd, sEntry: string;
 begin
   conf := TJSONConfig.Create(nil);
   try
@@ -299,10 +300,18 @@ begin
     end;
     sa := seg.addr;
     ea := seg.addr + seg.size - 1;
-    conf.SetDeleteValue(aName + N_LOADADDR, sa, 0);
-    conf.SetDeleteValue(aName + N_ENDADDR, ea, 0);
+    sLoad := Format('$%.4x', [sa]);
+    sEnd := Format('$%.4x', [ea]);
+    if (Seg.entrypoint > 0) then begin
+      sEntry := Format('$%.4x', [seg.entrypoint]);
+    end
+    else begin
+      sEntry := '';
+    end;
+    conf.SetDeleteValue(aName + N_LOADADDR, sLoad, '');
+    conf.SetDeleteValue(aName + N_ENDADDR, sEnd, '');
     conf.SetDeleteValue(aName + N_LENGTH, seg.size, 0);
-    conf.SetDeleteValue(aName + N_ENTRYPOINT, seg.entrypoint, 0);
+    conf.SetDeleteValue(aName + N_ENTRYPOINT, sEntry, '');
     conf.SetDeleteValue(aName + N_TYPE, seg.segType, 0);
     conf.SetDeleteValue(aName + N_INFO, seg.info, '');
   finally
@@ -313,6 +322,26 @@ end;
 function _readBound(conf: TJsonConfig; Name: unicodestring; def: integer; min: integer; max: integer): integer;
 begin
   Result := conf.GetValue(Name, def);
+  if (Result < min) then begin
+    Result := min;
+  end
+  else if (Result > max) then begin
+    Result := max;
+  end;
+end;
+
+function _readAddrBound(conf: TJsonConfig; const Name: unicodestring; def: integer; min: integer; max: integer): integer;
+var
+  s: unicodestring;
+  v: integer;
+begin
+  Result := def;
+  s := conf.GetValue(Name, '');
+  if (s <> '') then begin
+    if TryStrToInt(UTF8Encode(s), v) then begin
+      Result := v;
+    end;
+  end;
   if (Result < min) then begin
     Result := min;
   end
@@ -335,8 +364,8 @@ begin
       aName := 'segment';
     end;
     with seg do begin
-      addr := _readBound(conf, aName + N_LOADADDR, addr, 0, MAX_ADDR);
-      entrypoint := _readBound(conf, aName + N_ENTRYPOINT, entrypoint, 0, MAX_ADDR);
+      addr := _readAddrBound(conf, aName + N_LOADADDR, addr, 0, MAX_ADDR);
+      entrypoint := _readAddrBound(conf, aName + N_ENTRYPOINT, entrypoint, 0, MAX_ADDR);
       segType := conf.GetValue(aName + N_TYPE, segType);
       size := _readBound(conf, aName + N_LENGTH, size, 0, MAX_ADDR + 1);
       SetLength(Data, size);
